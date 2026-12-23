@@ -33,6 +33,7 @@ beforeEach(async () => {
     if (cmd === "app_status") return { client_id: "c", logged_in: loggedIn, device_ready: true, needs_relogin: false, redirect_uri: "" };
     if (cmd === "lib_are_liked") return a.uris.map(() => false);
     if (cmd === "lib_search") return { tracks: page, artists: page, albums: page, playlists: page };
+    if (cmd === "lib_profile") return { id: "eu", name: "Ana", image: "foto.jpg" };
     if (cmd === "lib_queue") return { current: null, next: [] };
     if (cmd.startsWith("lib_")) return page;
     if (cmd.startsWith("dsp")) return { volume: 100 };
@@ -77,12 +78,40 @@ test("sessão vencida volta para a tela de entrada", async () => {
   expect(w.text()).toContain("Entrar com o Spotify");
 });
 
-test("voltar fica na área central, não no menu lateral", async () => {
-  expect(w.find("aside [aria-label=Voltar]").exists()).toBe(false);
-  const b = w.get("[aria-label=Voltar]");
-  expect(b.attributes("disabled")).toBeDefined();
+test("voltar fica na área central e some no Início", async () => {
+  expect(w.find("[aria-label=Voltar]").exists()).toBe(false);
   nav.stack = [{ name: "home" }, { name: "queue" }];
   await flushPromises();
-  await b.trigger("click");
+  expect(w.find("aside [aria-label=Voltar]").exists()).toBe(false);
+  await w.get("[aria-label=Voltar]").trigger("click");
   expect(nav.stack).toEqual([{ name: "home" }]);
+  // Também quando se chega ao Início pelo menu, com telas para trás.
+  nav.stack = [{ name: "home" }, { name: "queue" }, { name: "home" }];
+  await flushPromises();
+  expect(w.find("[aria-label=Voltar]").exists()).toBe(false);
+});
+
+test("menu de perfil mostra o nome e sai da conta; Configurações não tem mais o botão", async () => {
+  await w.get("[aria-label='Sua conta']").trigger("click");
+  expect(w.text()).toContain("Ana");
+  nav.stack = [{ name: "home" }, { name: "settings" }];
+  await flushPromises();
+  expect(w.get("main").text()).not.toContain("Sair da conta");
+  loggedIn = false;
+  await w.findAll("button").find((b) => b.text() === "Sair da conta")!.trigger("click");
+  await flushPromises();
+  expect(calls("logout")).toBe(1);
+  expect(w.text()).toContain("Entrar com o Spotify");
+});
+
+test("registro do player abre, mostra as linhas e fecha", async () => {
+  nav.stack = [{ name: "home" }, { name: "settings" }];
+  await flushPromises();
+  listeners["player-log"]({ payload: "o Edge do player fechou" });
+  await flushPromises();
+  const b = w.get("[aria-controls=player-log]");
+  expect([b.attributes("aria-expanded"), w.get("#player-log").attributes("inert")]).toEqual(["false", ""]);
+  await b.trigger("click");
+  expect([b.attributes("aria-expanded"), w.get("#player-log").attributes("inert")]).toEqual(["true", undefined]);
+  expect(w.get("#player-log").text()).toContain("o Edge do player fechou");
 });

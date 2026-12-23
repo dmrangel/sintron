@@ -5,6 +5,9 @@ import Icon from "./Icon.vue";
 
 const props = defineProps<{ song: Song }>();
 const liked = computed(() => isLiked(props.song));
+const label = computed(() =>
+  props.song.uri.startsWith("spotify:track:") ? (liked.value ? "Remover das curtidas" : "Curtir") : liked.value ? "Remover da biblioteca" : "Salvar na biblioteca",
+);
 </script>
 
 <template>
@@ -12,8 +15,8 @@ const liked = computed(() => isLiked(props.song));
     v-if="liked !== undefined"
     class="hover:text-app-accent"
     :class="liked ? 'text-app-accent' : 'text-app-text-muted'"
-    :title="liked ? 'Remover das curtidas' : 'Curtir'"
-    :aria-label="liked ? 'Remover das curtidas' : 'Curtir'"
+    :title="label"
+    :aria-label="label"
     :aria-pressed="liked"
     @click.stop="toggleLike(song)"
     @dblclick.stop

@@ -68,6 +68,7 @@ fn main() {
             commands::prev,
             commands::seek,
             commands::set_volume,
+            library::lib_profile,
             library::lib_search,
             library::lib_playlists,
             library::lib_liked,

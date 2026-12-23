@@ -89,7 +89,7 @@ async function more() {
   <p v-else-if="state.loading && !page" class="text-sm text-app-text-muted">Buscando…</p>
   <template v-else-if="page">
     <TrackList v-if="saved.tab === 'track'" :items="page.items" />
-    <CardGrid v-else :items="page.items" />
+    <CardGrid v-else :items="page.items" savable />
     <p v-if="!page.items.length" class="text-sm text-app-text-muted">Nenhum resultado para "{{ saved.q }}".</p>
     <button
       v-if="page.next !== null && page.items.length"

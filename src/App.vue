@@ -4,8 +4,9 @@ import logo from "../src-tauri/icons/icon.svg";
 import EqPage from "./components/EqPage.vue";
 import Icon from "./components/Icon.vue";
 import PlayerBar from "./components/PlayerBar.vue";
+import ProfileMenu from "./components/ProfileMenu.vue";
 import SetupCard from "./components/SetupCard.vue";
-import { attempt, back, forget, go, nav, notify, routeKey, toast, type Route } from "./library";
+import { attempt, back, forget, go, loadProfile, nav, notify, profile, routeKey, toast, type Route } from "./library";
 import ArtistPage from "./pages/ArtistPage.vue";
 import CollectionPage from "./pages/CollectionPage.vue";
 import GridPage from "./pages/GridPage.vue";
@@ -71,6 +72,8 @@ onUnmounted(() => {
 const ready = computed(() => player.state?.ready ?? !!status.value?.device_ready);
 const loggedIn = computed(() => !!status.value?.client_id && !!status.value?.logged_in);
 
+watch(loggedIn, (on) => (on ? loadProfile() : (profile.value = null)));
+
 // Sessão vencida (6 meses): o backend já descartou o login; volta para a tela de entrada.
 watch(toast, (t) => t?.error && t.text.includes("sessão") && refresh());
 
@@ -130,16 +133,17 @@ async function logout() {
 
         <div class="flex min-w-0 flex-1 flex-col">
         <!-- Fora da área que rola: continua à mão no meio de uma lista longa. -->
-        <div class="px-6 pt-3 pb-1">
+        <div class="flex items-center px-6 pt-3 pb-1">
           <button
-            class="flex h-8 w-8 items-center justify-center rounded-full bg-app-card text-app-text-strong hover:bg-app-card-raised disabled:opacity-30"
+            v-if="route.name !== 'home'"
+            class="flex h-8 w-8 items-center justify-center rounded-full bg-app-card text-app-text-strong hover:bg-app-card-raised"
             title="Voltar (Alt+←)"
             aria-label="Voltar"
-            :disabled="nav.stack.length < 2"
             @click="back"
           >
             <Icon name="back" />
           </button>
+          <ProfileMenu class="ml-auto" @logout="logout" />
         </div>
         <main class="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-6" :key="routeKey(route) + version">
           <div v-if="status.needs_relogin" class="mb-4 flex items-center gap-3 rounded-app bg-app-accent-soft p-3 text-sm text-app-text-strong">
@@ -155,7 +159,7 @@ async function logout() {
           <ArtistPage v-else-if="route.name === 'artist'" :id="route.id" />
           <QueuePage v-else-if="route.name === 'queue'" />
           <EqPage v-else-if="route.name === 'eq'" />
-          <SettingsPage v-else @logout="logout" />
+          <SettingsPage v-else />
         </main>
         </div>
       </div>

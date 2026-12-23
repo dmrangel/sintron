@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import PlayerLog from "../components/PlayerLog.vue";
 import { attempt } from "../library";
-import { api, player } from "../player";
+import { api } from "../player";
 import { setTheme, theme, THEMES } from "../theme";
 
-const emit = defineEmits<{ logout: [] }>();
 const uri = ref("");
 async function playUri() {
   if (await attempt(() => api.playUri(uri.value), "Tocando")) uri.value = "";
@@ -46,15 +46,7 @@ async function playUri() {
     </form>
   </section>
 
-  <section class="mb-4 rounded-app-lg bg-app-card p-5">
-    <h2 class="mb-3 font-semibold text-app-text-strong">Conta</h2>
-    <button class="rounded-app bg-app-card-raised px-4 py-2 text-app-text-strong" @click="emit('logout')">Sair da conta</button>
-  </section>
-
-  <details class="rounded-app-lg bg-app-card p-5 text-sm">
-    <summary class="font-semibold text-app-text-strong">Log do player</summary>
-    <pre class="mt-3 max-h-60 overflow-y-auto rounded-app bg-app-panel p-3 text-xs text-app-text-muted select-text">{{ player.logs.join("\n") }}</pre>
-  </details>
+  <PlayerLog />
 </template>
 
 <style scoped>

@@ -1,6 +1,6 @@
 // Navegação e biblioteca (espelha src-tauri/src/library.rs).
 import { invoke } from "@tauri-apps/api/core";
-import { reactive, ref, shallowReactive } from "vue";
+import { computed, reactive, ref, shallowReactive, watch } from "vue";
 
 export interface Ref {
   id: string;
@@ -16,6 +16,7 @@ export interface Item {
   duration_ms: number | null;
   artists: Ref[];
   album: Ref | null;
+  owner?: string | null;
   playable: boolean;
 }
 export interface Page {
@@ -26,7 +27,14 @@ export interface Page {
 export type SearchKind = "track" | "artist" | "album" | "playlist";
 export type SearchResult = Record<"tracks" | "artists" | "albums" | "playlists", Page>;
 
+export interface Profile {
+  id: string;
+  name: string;
+  image: string | null;
+}
+
 export const lib = {
+  profile: () => invoke<Profile>("lib_profile"),
   search: (q: string, kinds: string, offset = 0) => invoke<SearchResult>("lib_search", { q, kinds, offset }),
   playlists: (offset: number) => invoke<Page>("lib_playlists", { offset }),
   liked: (offset: number) => invoke<Page>("lib_liked", { offset }),
@@ -41,7 +49,7 @@ export const lib = {
   areLiked: (uris: string[]) => invoke<boolean[]>("lib_are_liked", { uris }),
   setLiked: (uris: string[], liked: boolean) => invoke<void>("lib_set_liked", { uris, liked }),
   playContext: (context: string, start?: string) => invoke<void>("play_context", { context, start: start ?? null }),
-  playTracks: (uris: string[]) => invoke<void>("play_tracks", { uris }),
+  playTracks: (uris: string[], positionMs = 0) => invoke<void>("play_tracks", { uris, positionMs: Math.round(positionMs) }),
   queueAdd: (uri: string) => invoke<void>("queue_add", { uri }),
   setShuffle: (on: boolean) => invoke<void>("set_shuffle", { on }),
   setRepeat: (mode: "off" | "context" | "track") => invoke<void>("set_repeat", { mode }),
@@ -68,11 +76,12 @@ export function forget(prefix = "") {
 }
 
 // ---- Curtidas ----
-/** Curtidas conhecidas, por URI, comuns às listas e à barra do player. Ausente = ainda não sabemos. */
+/** O que está na biblioteca (músicas curtidas, álbuns e playlists salvos), por URI, comuns às listas e à barra do player. Ausente = ainda não sabemos. */
 export const likes = reactive(new Map<string, boolean>());
 const asking = new Set<string>();
 let wanted: string[] = [];
 const isTrack = (uri: string) => uri.startsWith("spotify:track:");
+const isSavable = (uri: string) => /^spotify:(track|album|playlist):/.test(uri);
 
 // O Spotify tem mais de um URI para a mesma música (relançamento, single e álbum, troca por país) e toca um
 // diferente do que está na lista. O campo que ligava os dois (linked_from) saiu da API em fev/2026, então
@@ -143,11 +152,11 @@ export function checkLikes(songs: Song[], again = false) {
   for (const s of songs) {
     remember(s);
     const u = s.uri;
-    if (!isTrack(u) || asking.has(u) || (!again && likes.has(u))) continue;
+    if (!isSavable(u) || asking.has(u) || (!again && likes.has(u))) continue;
     asking.add(u);
     if (wanted.push(u) === 1) setTimeout(flushLikes, 50);
   }
-  indexLiked();
+  if (songs.some((s) => isTrack(s.uri))) indexLiked();
 }
 async function flushLikes() {
   const all = wanted;
@@ -178,10 +187,24 @@ export async function toggleLike(s: Song) {
   const uris = was ? [...new Set([s.uri, ...likedVersions(s)])].slice(0, 40) : [s.uri];
   const before = uris.map((u) => likes.get(u));
   uris.forEach((u) => likes.set(u, !was));
-  if (await attempt(() => lib.setLiked(uris, !was), was ? "Removida das curtidas" : "Adicionada às curtidas")) forget("liked");
+  const where = isTrack(s.uri) ? "das curtidas|às curtidas" : "da biblioteca|à biblioteca";
+  const text = was ? `Removido ${where.split("|")[0]}` : `Adicionado ${where.split("|")[1]}`;
+  if (await attempt(() => lib.setLiked(uris, !was), text)) forget(isTrack(s.uri) ? "liked" : s.uri.includes(":album:") ? "albums" : "playlists");
   else uris.forEach((u, n) => (before[n] === undefined ? likes.delete(u) : likes.set(u, before[n])));
   saving.delete(key);
 }
+
+// ---- Perfil ----
+export const profile = ref<Profile | null>(null);
+export async function loadProfile() {
+  try {
+    profile.value = await lib.profile();
+  } catch {
+    // Sem nome e foto o menu continua funcionando.
+  }
+}
+/** Álbuns e playlists de outras pessoas. Remover uma playlist própria seria apagá-la: essas ficam de fora. */
+export const canSave = (i: Item) => i.kind === "album" || (i.kind === "playlist" && !!i.owner && !!profile.value && i.owner !== profile.value.id);
 
 // ---- Rotas ----
 /** Telas com lista de faixas. */
@@ -247,4 +270,23 @@ export function usePaged(key: string, load: (offset: number) => Promise<Page>) {
   }
   more();
   return { s, more };
+}
+
+const plain = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+/** Todas as palavras aparecem no nome, artista ou álbum (sem ligar para acento e maiúscula)? */
+export function matches(i: Item, q: string) {
+  const text = plain(`${i.name} ${i.subtitle} ${i.album?.name ?? ""}`);
+  return plain(q).split(/\s+/).every((w) => text.includes(w));
+}
+/** Busca dentro de uma lista paginada: enquanto houver texto, carrega o que falta para procurar em tudo. */
+export function useFilter(s: { items: Item[]; next: number | null; loading: boolean; error: string }, more: () => void) {
+  const q = ref("");
+  const active = computed(() => !!q.value.trim());
+  const items = computed(() => (active.value ? s.items.filter((i) => matches(i, q.value.trim())) : s.items));
+  watch([active, () => s.loading], (_, __, stop) => {
+    if (!active.value || s.loading || s.next === null || s.error) return;
+    const t = setTimeout(more, 150);
+    stop(() => clearTimeout(t));
+  });
+  return { q, active, items };
 }

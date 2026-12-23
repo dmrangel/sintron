@@ -33,14 +33,14 @@ export interface Status {
   redirect_uri: string;
 }
 
-export const player = reactive<{ state: PlayerState | null; logs: string[] }>({ state: null, logs: [] });
+export const player = reactive<{ state: PlayerState | null; logs: { at: number; text: string }[] }>({ state: null, logs: [] });
 
 export function startListening() {
   listen<PlayerState>("player-state", (e) => {
     player.state = e.payload;
   });
   listen<string>("player-log", (e) => {
-    player.logs = [...player.logs.slice(-49), e.payload];
+    player.logs = [...player.logs.slice(-99), { at: Date.now(), text: e.payload }];
   });
 }
 

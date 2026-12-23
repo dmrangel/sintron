@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // Curtidas, playlist e álbum: cabeçalho + lista de faixas.
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import FilterInput from "../components/FilterInput.vue";
 import Icon from "../components/Icon.vue";
+import LikeButton from "../components/LikeButton.vue";
 import LoadMore from "../components/LoadMore.vue";
 import TrackList from "../components/TrackList.vue";
-import { attempt, go, lib, usePaged, type CollectionRoute, type Item } from "../library";
+import { attempt, canSave, checkLikes, go, lib, songOf, useFilter, usePaged, type CollectionRoute, type Item } from "../library";
+import { setSource } from "../queue";
 
 const props = defineProps<{ route: CollectionRoute }>();
 const r = props.route;
@@ -26,12 +29,21 @@ const title = computed(() => (r.name === "liked" ? "Músicas curtidas" : (head.v
 const context = computed(() => (r.name === "liked" ? undefined : head.value?.uri));
 
 function playAll() {
-  attempt(() =>
-    context.value
-      ? lib.playContext(context.value)
-      : lib.playTracks(s.items.slice(0, 100).filter((t) => t.playable).map((t) => t.uri)),
-  );
+  const uris = s.items.filter((t) => t.playable).map((t) => t.uri);
+  attempt(async () => {
+    await (context.value ? lib.playContext(context.value) : lib.playTracks(uris.slice(0, 100)));
+    setSource(uris);
+  });
 }
+
+const { q, active, items } = useFilter(s, more);
+const status = computed(() => {
+  if (!active.value) return "";
+  const found = `${items.value.length} ${items.value.length === 1 ? "encontrada" : "encontradas"}`;
+  return s.next !== null && !s.error ? `${found} · procurando em ${s.items.length} de ${s.total}…` : found;
+});
+const savable = computed(() => (head.value && canSave(head.value) ? head.value : null));
+watch(savable, (i) => i && checkLikes([songOf(i)]), { immediate: true });
 </script>
 
 <script lang="ts">
@@ -56,6 +68,7 @@ const albumInfo = new Map<string, AlbumItem>();
         <template v-else-if="r.name === 'liked'">{{ s.total }} músicas</template>
         <template v-else>{{ head?.subtitle }}</template>
       </p>
+      <div class="flex items-center gap-4">
       <button
         class="flex items-center gap-2 rounded-app bg-app-accent px-5 py-2 font-semibold text-app-on-accent disabled:opacity-50"
         :disabled="!s.items.length"
@@ -63,8 +76,11 @@ const albumInfo = new Map<string, AlbumItem>();
       >
         <Icon name="play" /> Tocar
       </button>
+      <LikeButton v-if="savable" :song="songOf(savable)" />
+      </div>
     </div>
   </header>
-  <TrackList :items="s.items" :context="context" :hide-album="r.name === 'album'" :all-liked="r.name === 'liked'" />
-  <LoadMore :state="s" @more="more" />
+  <FilterInput v-model="q" :label="r.name === 'liked' ? 'Buscar nas curtidas' : r.name === 'album' ? 'Buscar neste álbum' : 'Buscar nesta playlist'" :status="status" />
+  <TrackList :items="items" :all="s.items" :context="context" :hide-album="r.name === 'album'" :all-liked="r.name === 'liked'" />
+  <LoadMore v-if="!active || s.error" :state="s" @more="more" />
 </template>

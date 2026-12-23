@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { reactive, watch } from "vue";
+import { computed, onUnmounted, reactive, watch } from "vue";
 import TrackList from "../components/TrackList.vue";
-import { lib, type Item } from "../library";
+import { attempt, lib, type Item } from "../library";
 import { player } from "../player";
+import { applyOrder } from "../queue";
 
 const s = reactive({ current: null as Item | null, next: [] as Item[], loading: true, error: "" });
+let edited = false;
 async function load() {
+  if (edited) return;
   try {
-    Object.assign(s, await lib.queue(), { error: "" });
+    const q = await lib.queue();
+    // O usuário pode ter começado a mover enquanto a resposta vinha.
+    if (!edited) Object.assign(s, q, { error: "" });
   } catch (e) {
     s.error = String(e);
   } finally {
@@ -17,13 +22,37 @@ async function load() {
 load();
 // Trocou de faixa: a fila andou. O Spotify leva um instante para atualizar.
 let timer = 0;
-watch(
-  () => player.state?.track?.uri,
-  () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(load, 1200);
-  },
-);
+const loadSoon = () => {
+  clearTimeout(timer);
+  timer = window.setTimeout(load, 1200);
+};
+watch(() => player.state?.track?.uri, loadSoon);
+
+const movable = computed(() => !!player.state?.active && !!player.state.track && s.next.length > 1);
+let applyTimer = 0;
+function move(from: number, to: number) {
+  edited = true;
+  clearTimeout(applyTimer);
+  const next = [...s.next];
+  next.splice(to, 0, ...next.splice(from, 1));
+  s.next = next;
+}
+// Espera um pouco para juntar vários movimentos: cada envio dá um corte curto no som.
+function drop() {
+  if (!edited) return;
+  clearTimeout(applyTimer);
+  applyTimer = window.setTimeout(apply, 1000);
+}
+async function apply() {
+  clearTimeout(applyTimer);
+  await attempt(() => applyOrder(s.next), "Fila atualizada");
+  edited = false;
+  loadSoon();
+}
+onUnmounted(() => {
+  if (edited) apply();
+  clearTimeout(timer);
+});
 </script>
 
 <template>
@@ -39,7 +68,7 @@ watch(
       <TrackList :items="[s.current]" />
     </template>
     <h2 class="mt-6 mb-2 font-semibold text-app-text-muted">A seguir</h2>
-    <TrackList :items="s.next" />
+    <TrackList :items="s.next" :movable="movable" @move="move" @drop="drop" />
     <p v-if="!s.next.length" class="text-sm text-app-text-muted">A fila está vazia.</p>
   </template>
 </template>

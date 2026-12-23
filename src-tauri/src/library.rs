@@ -31,6 +31,8 @@ pub struct Item {
     pub duration_ms: Option<u64>,
     pub artists: Vec<Ref>,
     pub album: Option<Ref>,
+    /// Dono da playlist: a UI não oferece "remover" nas do próprio usuário (seria apagar).
+    pub owner: Option<String>,
     pub playable: bool,
 }
 
@@ -103,6 +105,7 @@ pub fn item(v: &Value) -> Option<Item> {
         duration_ms: v["duration_ms"].as_u64(),
         artists,
         album,
+        owner: v["owner"]["id"].as_str().map(str::to_owned),
         // Arquivos locais não tocam pelo SDK.
         playable: v["is_playable"].as_bool().unwrap_or(true) && !v["is_local"].as_bool().unwrap_or(false),
     })
@@ -145,6 +148,25 @@ async fn get(app: AppHandle, path: impl Into<String>, query: Vec<(&'static str, 
 
 fn paging(limit: u32, offset: u64) -> Vec<(&'static str, String)> {
     vec![("limit", limit.to_string()), ("offset", offset.to_string())]
+}
+
+#[derive(Serialize)]
+pub struct Profile {
+    id: String,
+    name: String,
+    image: Option<String>,
+}
+
+fn profile(v: &Value) -> Profile {
+    let id = text(&v["id"]);
+    // O nome de exibição pode vir nulo.
+    let name = v["display_name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).to_owned();
+    Profile { image: image(&v["images"], THUMB), id, name }
+}
+
+#[tauri::command]
+pub async fn lib_profile(app: AppHandle) -> Result<Profile, String> {
+    Ok(profile(&get(app, "/me", vec![]).await?))
 }
 
 #[derive(Default, Serialize)]
@@ -302,10 +324,10 @@ pub async fn play_context(app: AppHandle, context: String, start: Option<String>
 
 /// Toca uma lista de faixas na ordem (curtidas, busca, recentes: não têm contexto próprio).
 #[tauri::command]
-pub async fn play_tracks(app: AppHandle, uris: Vec<String>) -> Result<(), String> {
+pub async fn play_tracks(app: AppHandle, uris: Vec<String>, position_ms: Option<u64>) -> Result<(), String> {
     let dev = device(&app)?;
     let uris: Vec<_> = uris.into_iter().take(100).collect();
-    call(app, Method::PUT, "/me/player/play".into(), vec![("device_id", dev)], Some(json!({ "uris": uris }))).await.map(|_| ())
+    call(app, Method::PUT, "/me/player/play".into(), vec![("device_id", dev)], Some(json!({ "uris": uris, "position_ms": position_ms.unwrap_or(0) }))).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -365,6 +387,16 @@ mod tests {
         let v = json!({ "type": "playlist", "id": "p", "uri": "spotify:playlist:p", "name": "X", "images": null,
             "owner": { "display_name": "davi" }, "items": { "total": 22 }, "tracks": { "total": 1 } });
         assert_eq!(item(&v).unwrap().subtitle, "davi · 22 faixas");
+    }
+
+    #[test]
+    fn perfil_e_dono_da_playlist() {
+        let p = profile(&json!({ "id": "u1", "display_name": null, "images": [] }));
+        assert_eq!((p.name.as_str(), p.image), ("u1", None));
+        let p = profile(&json!({ "id": "u1", "display_name": "Ana", "images": [{ "url": "f", "width": null }] }));
+        assert_eq!((p.name.as_str(), p.image.as_deref()), ("Ana", Some("f")));
+        let v = json!({ "type": "playlist", "id": "p", "uri": "spotify:playlist:p", "name": "X", "owner": { "id": "u1" } });
+        assert_eq!(item(&v).unwrap().owner.as_deref(), Some("u1"));
     }
 
     #[test]

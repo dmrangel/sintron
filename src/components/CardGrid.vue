@@ -1,8 +1,20 @@
 <script setup lang="ts">
-import { attempt, lib, open, type Item } from "../library";
+import { watch } from "vue";
+import { attempt, canSave, checkLikes, isLiked, lib, open, songOf, type Item } from "../library";
+import { setSource } from "../queue";
 import Icon from "./Icon.vue";
+import LikeButton from "./LikeButton.vue";
 
-defineProps<{ items: Item[] }>();
+/** savable: mostra o coração para salvar álbuns e playlists (busca e artista). */
+const props = defineProps<{ items: Item[]; savable?: boolean }>();
+watch(
+  () => (props.savable ? props.items.filter(canSave).map(songOf) : []),
+  (songs) => songs.length && checkLikes(songs),
+  { immediate: true },
+);
+async function play(i: Item) {
+  if (await attempt(() => lib.playContext(i.uri))) setSource([]);
+}
 </script>
 
 <template>
@@ -22,10 +34,17 @@ defineProps<{ items: Item[] }>();
       <button
         class="absolute right-5 bottom-16 flex h-10 w-10 items-center justify-center rounded-full bg-app-accent text-app-on-accent opacity-0 shadow-lg focus-visible:opacity-100 group-hover:opacity-100"
         :aria-label="`Tocar ${i.name}`"
-        @click="attempt(() => lib.playContext(i.uri))"
+        @click="play(i)"
       >
         <Icon name="play" />
       </button>
+      <span
+        v-if="savable && canSave(i)"
+        class="absolute top-5 right-5 flex rounded-full bg-app-panel p-1.5 shadow-lg empty:hidden"
+        :class="{ 'opacity-0 focus-within:opacity-100 group-hover:opacity-100': !isLiked(songOf(i)) }"
+      >
+        <LikeButton :song="songOf(i)" />
+      </span>
     </div>
   </div>
 </template>

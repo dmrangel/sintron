@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { attempt, checkLikes, go, isLiked, lib, markLiked, sameSong, songOf, type Item } from "../library";
 import { currentSong, fmtTime, player } from "../player";
+import { setSource } from "../queue";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
 
@@ -12,7 +13,12 @@ const props = defineProps<{
   hideAlbum?: boolean;
   /** Lista das próprias curtidas: não precisa consultar o Spotify. */
   allLiked?: boolean;
+  /** Lista completa, quando `items` está filtrada: tocar segue por ela. */
+  all?: Item[];
+  /** Mostra a alça de arrastar. */
+  movable?: boolean;
 }>();
+const emit = defineEmits<{ move: [from: number, to: number]; drop: [] }>();
 
 // Só as faixas novas de cada página; descurtir aqui mantém a linha na tela, para poder desfazer.
 const seen = new Set<string>();
@@ -30,12 +36,55 @@ watch(
 function play(i: number) {
   const t = props.items[i];
   if (!t.playable) return;
-  attempt(() =>
-    props.context
-      ? lib.playContext(props.context, t.uri)
-      : lib.playTracks(props.items.slice(i, i + 100).filter((x) => x.playable).map((x) => x.uri)),
-  );
+  const all = props.all ?? props.items;
+  const rest = all.slice(Math.max(0, all.indexOf(t))).filter((x) => x.playable).map((x) => x.uri);
+  attempt(async () => {
+    await (props.context ? lib.playContext(props.context, t.uri) : lib.playTracks(rest.slice(0, 100)));
+    setSource(all.filter((x) => x.playable).map((x) => x.uri));
+  });
 }
+// Arrastar pela alça. Eventos na janela: a linha é recriada ao mudar de lugar e perderia a captura.
+const list = ref<HTMLElement>();
+const dragging = ref<number | null>(null);
+function grab(i: number, e: PointerEvent) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  dragging.value = i;
+  window.addEventListener("pointermove", drag);
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
+}
+function drag(e: PointerEvent) {
+  const from = dragging.value;
+  if (from === null || !list.value) return;
+  const rows = [...list.value.children].map((c) => c.getBoundingClientRect());
+  let to = rows.findIndex((r) => e.clientY < r.bottom);
+  if (to < 0) to = rows.length - 1;
+  if (to !== from) {
+    emit("move", from, to);
+    dragging.value = to;
+  }
+  // Perto da borda, a lista rola junto.
+  const box = list.value.closest("main");
+  const r = box?.getBoundingClientRect();
+  if (box && r) box.scrollTop += e.clientY < r.top + 40 ? -12 : e.clientY > r.bottom - 40 ? 12 : 0;
+}
+function release() {
+  window.removeEventListener("pointermove", drag);
+  window.removeEventListener("pointerup", release);
+  window.removeEventListener("pointercancel", release);
+  if (dragging.value !== null) emit("drop");
+  dragging.value = null;
+}
+onUnmounted(release);
+function moveBy(i: number, step: number) {
+  const to = i + step;
+  if (to < 0 || to >= props.items.length) return;
+  emit("move", i, to);
+  emit("drop");
+  requestAnimationFrame(() => list.value?.children[to]?.querySelector<HTMLElement>(".grip")?.focus());
+}
+
 // O URI exato, se estiver na lista; senão, outra versão da mesma música.
 const playing = computed(() => player.state?.track?.uri);
 const exact = computed(() => props.items.some((t) => t.uri === playing.value));
@@ -47,12 +96,12 @@ function isCurrent(t: Item) {
 </script>
 
 <template>
-  <ul>
+  <ul ref="list" :class="{ 'select-none': dragging !== null }">
     <li
       v-for="(t, i) in items"
       :key="i + t.uri"
       class="track group flex items-center gap-3 rounded-app-sm px-2 py-1.5 hover:bg-app-card"
-      :class="{ 'opacity-40': !t.playable }"
+      :class="{ 'opacity-40': !t.playable, 'bg-app-card-raised': dragging === i }"
       @dblclick="play(i)"
     >
       <button
@@ -97,6 +146,20 @@ function isCurrent(t: Item) {
         @dblclick.stop
       >
         <Icon name="plus" />
+      </button>
+      <button
+        v-if="movable"
+        class="grip order-last touch-none text-app-text-muted hover:text-app-text-strong"
+        :class="dragging === i ? 'cursor-grabbing' : 'cursor-grab'"
+        title="Arraste para mover (ou use as setas ↑ ↓)"
+        :aria-label="`Mover ${t.name}`"
+        @pointerdown="grab(i, $event)"
+        @keydown.up.prevent="moveBy(i, -1)"
+        @keydown.down.prevent="moveBy(i, 1)"
+        @click.stop
+        @dblclick.stop
+      >
+        <Icon name="grip" />
       </button>
       <span class="w-12 text-right text-sm tabular-nums text-app-text-muted">{{ t.duration_ms ? fmtTime(t.duration_ms) : "" }}</span>
     </li>

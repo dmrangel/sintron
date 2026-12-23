@@ -22,6 +22,6 @@ const { s, more } = usePaged(`artist-albums:${props.id}`, (o) => lib.artistAlbum
     </div>
   </header>
   <h2 class="mb-3 text-lg font-bold text-app-text-strong">Álbuns e singles</h2>
-  <CardGrid :items="s.items" />
+  <CardGrid :items="s.items" savable />
   <LoadMore :state="s" @more="more" />
 </template>
