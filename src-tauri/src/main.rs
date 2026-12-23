@@ -44,6 +44,7 @@ fn main() {
             let handle = app.handle().clone();
             player::start_server(handle.clone())?;
             dsp::start(handle.clone());
+            player::supervise(handle.clone());
             use tauri::Manager;
             let st = handle.state::<AppState>();
             if st.client_id().is_some() && st.spotify.logged_in() {

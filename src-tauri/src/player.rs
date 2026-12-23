@@ -8,7 +8,7 @@
 
 use crate::config;
 use crate::AppState;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
@@ -16,6 +16,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const PLAYER_PORT: u16 = 8891;
+/// O Spotify não achou o nosso dispositivo (player fechou ou ainda está voltando).
+pub const GONE: &str = "o player ainda não está pronto; tente de novo em alguns segundos";
 // O nome do dispositivo ("Sintron") fica na página do player.
 const PAGE: &str = include_str!("../player/player.html");
 
@@ -56,40 +58,81 @@ fn edge_path() -> Option<PathBuf> {
 
 pub type Edge = crate::procjob::Managed;
 
-/// Tira a janela do Edge do player da barra de tarefas e do Alt+Tab (WS_EX_TOOLWINDOW). A janela
-/// continua "mostrada" fora da tela, então a reprodução não muda. Procura por até 15 s, porque o Edge
-/// cria a janela depois de alguns instantes.
+/// Esconde toda janela visível do Edge do player: fora da tela, sem botão na barra nem Alt+Tab. Ela
+/// continua "mostrada", então a reprodução não muda. Chamada sempre, não só na abertura: em perfil novo o
+/// Edge mostra uma segunda janela depois da primeira, e quem a fechava derrubava o som (23/12/2026).
 #[cfg(windows)]
-fn hide_from_taskbar(pid: u32) {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+fn hide_windows(pid: u32) {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let (pid, found) = &mut *(lparam as *mut (u32, u32));
+    unsafe extern "system" fn visit(hwnd: HWND, pid: LPARAM) -> BOOL {
         let mut owner = 0u32;
         GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner == *pid && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let tool = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
-            if tool != ex {
-                // O botão da barra só some depois de esconder e mostrar de novo.
-                ShowWindow(hwnd, SW_HIDE);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool);
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
-            *found += 1;
+        if owner != pid as u32 || IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let tool = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &mut r);
+        // As coordenadas podem voltar escaladas pelo DPI: -32000 vira -26214 em 125%.
+        let on_screen = r.left > -10000 && r.top > -10000;
+        if tool != ex || on_screen {
+            // O botão da barra só some depois de esconder e mostrar de novo.
+            ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool);
+            SetWindowPos(hwnd, std::ptr::null_mut(), -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         1
     }
+    unsafe { EnumWindows(Some(visit), pid as LPARAM) };
+}
 
+/// Vigia o Edge do player enquanto o app estiver aberto: mantém as janelas escondidas e, se ele fechar
+/// sem o app ter pedido, avisa a UI e reabre (com espera crescente, para não insistir em laço).
+pub fn supervise(app: AppHandle) {
+    use std::time::{Duration, Instant};
     std::thread::spawn(move || {
-        for _ in 0..30 {
-            let mut ctx: (u32, u32) = (pid, 0);
-            unsafe { EnumWindows(Some(visit), &mut ctx as *mut _ as LPARAM) };
-            if ctx.1 > 0 {
-                return;
+        let mut backoff = Duration::from_secs(1);
+        let mut opened = Instant::now();
+        let mut last_pid = 0;
+        loop {
+            let state = app.state::<AppState>();
+            let (pid, died) = {
+                let mut slot = state.edge.lock().unwrap();
+                let alive = slot.as_mut().map(|e| (e.child.id(), e.running()));
+                // Caiu. Quem fecha de propósito (sair do app ou da conta) esvazia o slot antes.
+                let died = alive.is_some_and(|(_, running)| !running) && slot.take().is_some();
+                (alive.filter(|_| !died).map_or(0, |(pid, _)| pid), died)
+            };
+            if pid != 0 {
+                if pid != last_pid {
+                    (last_pid, opened) = (pid, Instant::now());
+                }
+                #[cfg(windows)]
+                hide_windows(pid);
+                if opened.elapsed() > Duration::from_secs(60) {
+                    backoff = Duration::from_secs(1);
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            if died {
+                *state.device_id.lock().unwrap() = None;
+                let _ = app.emit("player-state", json!({ "device_id": null, "ready": false, "active": false, "paused": true,
+                    "position": 0, "duration": 0, "ts": 0, "shuffle": false, "repeat": 0, "track": null }));
+                log_line(&app, &format!("o Edge do player fechou; reabrindo em {} s", backoff.as_secs()));
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(60));
+                if state.spotify.logged_in() {
+                    if let Err(e) = ensure_edge(&app) {
+                        log_line(&app, &format!("Edge: {e}"));
+                    }
+                }
+            }
+            // Mais atento logo após abrir, que é quando o Edge cria janelas.
+            let fresh = pid != 0 && opened.elapsed() < Duration::from_secs(20);
+            std::thread::sleep(Duration::from_millis(if fresh { 150 } else { 1000 }));
         }
     });
 }
@@ -133,8 +176,6 @@ pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
         cmd.arg("--remote-debugging-port=9223");
     }
     let edge = Edge::spawn(&mut cmd).map_err(|e| format!("não abri o Edge: {e}"))?;
-    #[cfg(windows)]
-    hide_from_taskbar(edge.child.id());
     *slot = Some(edge);
     log_line(app, "Edge do player aberto");
     Ok(())

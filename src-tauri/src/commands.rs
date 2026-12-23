@@ -77,6 +77,9 @@ async fn player_call(app: AppHandle, method: Method, path: &'static str, mut que
         if (200..300).contains(&status) {
             Ok(())
         } else {
+            if status == 404 {
+                return Err(player::GONE.into());
+            }
             let msg = resp["error"]["message"].as_str().unwrap_or("");
             Err(format!("Spotify respondeu HTTP {status} {msg}"))
         }

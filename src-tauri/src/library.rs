@@ -130,6 +130,7 @@ async fn call(app: AppHandle, method: Method, path: String, query: Vec<(&'static
         match status {
             200..=299 => Ok(v),
             403 => Err("o Spotify negou o acesso; entre na conta de novo para renovar as permissões".into()),
+            404 if path.starts_with("/me/player") => Err(crate::player::GONE.into()),
             404 => Err("não encontrado (playlists criadas pelo Spotify não abrem em apps pessoais)".into()),
             _ => Err(format!("Spotify respondeu HTTP {status} {}", v["error"]["message"].as_str().unwrap_or(""))),
         }
