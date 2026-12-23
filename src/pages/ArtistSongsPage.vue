@@ -9,7 +9,8 @@ import { artistSongs, attempt, lib, unique, useFilter, usePaged } from "../libra
 import { setSource } from "../queue";
 
 const props = defineProps<{ id: string; artist: string }>();
-const { s, more } = usePaged(`artist-songs:${props.id}`, (o) => artistSongs(props.id, o));
+// Cada página gasta ~11 da cota do Spotify (ele conta álbum por álbum): vale até fechar o app.
+const { s, more } = usePaged(`artist-songs:${props.id}`, (o) => artistSongs(props.id, o), Infinity);
 // O single costuma repetir a faixa do álbum.
 const view = reactive({ ...toRefs(s), items: computed(() => unique(s.items)) });
 const { q, active, items } = useFilter(view, more);

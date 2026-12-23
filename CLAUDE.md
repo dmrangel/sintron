@@ -22,6 +22,8 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   documentação atual: o Spotify restringiu o modo de desenvolvimento em 2024 e 2026
   (hoje nível "Personal"). Limites conferidos em 23/12/2026 no topo de src-tauri/src/library.rs.
   Versão fixada: CamillaDSP 4.1.3 (não usar 5.0-beta).
+- Cota da Web API: vale para a conta de desenvolvedor inteira e busca de vários itens conta um por item. Não ler listas inteiras
+  ao abrir o app; depois de um 429, spotify.rs não chama o endpoint até o Retry-After acabar.
 - OAuth: Authorization Code com PKCE. Redirect em http://127.0.0.1:<porta>/callback
   (o Spotify não aceita `localhost`).
 - Áudio: o msedge.exe do player toca no "CABLE Input (VB-Audio Virtual Cable)" (preferência por
