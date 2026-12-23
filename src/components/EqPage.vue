@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { dsp, FILTER_LABELS, hasGain, type Band, type DspStatus, type FilterType, type Preset } from "../dsp";
+import { dsp, dspState, FILTER_LABELS, hasGain, type Band, type DspStatus, type FilterType, type Preset } from "../dsp";
 import { player } from "../player";
 import EqCurve from "./EqCurve.vue";
 import OtherEffects from "./OtherEffects.vue";
 import SpatialEffects from "./SpatialEffects.vue";
 
-const enabled = ref(true);
+const enabled = computed(() => dspState.enabled);
 const preset = ref<Preset | null>(null);
 const presets = ref<string[]>([]);
 const status = ref<DspStatus | null>(null);
@@ -20,7 +20,6 @@ const silentSince = ref<number | null>(null);
 
 onMounted(async () => {
   const s = await dsp.get();
-  enabled.value = s.enabled;
   preset.value = s.preset;
   presets.value = await dsp.presetList();
   poll();
@@ -75,9 +74,8 @@ function apply() {
 }
 
 async function toggleEnabled() {
-  enabled.value = !enabled.value;
   try {
-    await dsp.setEnabled(enabled.value);
+    await dsp.setEnabled(!enabled.value);
   } catch (e) {
     error.value = String(e);
   }

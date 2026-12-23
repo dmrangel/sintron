@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { dsp } from "../dsp";
-import { checkLikes, lib } from "../library";
+import { dsp, dspState } from "../dsp";
+import { back, checkLikes, go, lib, nav } from "../library";
 import { api, currentSong, fmtTime, player, positionAt, previous } from "../player";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
@@ -14,8 +14,21 @@ let timer = 0;
 onMounted(async () => {
   timer = window.setInterval(() => (now.value = Date.now()), 250);
   volume.value = (await dsp.get()).volume;
+  watchDsp();
 });
-onUnmounted(() => clearInterval(timer));
+onUnmounted(() => {
+  clearInterval(timer);
+  clearTimeout(dspTimer);
+});
+
+// O botão do equalizador só fica verde com o DSP ligado e o CamillaDSP rodando de verdade.
+let dspTimer = 0;
+async function watchDsp() {
+  await dsp.status().catch(() => null);
+  dspTimer = window.setTimeout(watchDsp, dspState.running ? 5000 : 1000);
+}
+const dspActive = computed(() => dspState.enabled && dspState.running);
+const onEq = computed(() => nav.stack[nav.stack.length - 1].name === "eq");
 
 const st = computed(() => player.state);
 const position = computed(() => positionAt(now.value));
@@ -118,7 +131,17 @@ function onSeekChange() {
     </div>
 
     <!-- Volume -->
-    <div class="flex w-48 items-center gap-2 text-app-text-muted">
+    <div class="flex w-72 items-center gap-2 text-app-text-muted">
+      <button
+        class="mr-1 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold hover:brightness-110"
+        :class="[dspActive ? 'bg-app-accent text-app-on-accent' : 'bg-app-card text-app-text-muted', { 'ring-2 ring-app-accent ring-offset-2 ring-offset-app-panel': onEq }]"
+        :title="dspActive ? 'Equalizador: DSP ativo' : dspState.enabled ? 'Equalizador: o DSP não está rodando' : 'Equalizador: DSP desligado'"
+        aria-label="Equalizador"
+        :aria-pressed="onEq"
+        @click="onEq ? back() : go({ name: 'eq' })"
+      >
+        <Icon name="eq" /> EQ
+      </button>
       <button
         class="mr-2 hover:text-app-text-strong disabled:opacity-40"
         title="Ver a letra no Spotify (abre o navegador)"

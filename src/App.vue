@@ -27,10 +27,6 @@ const LINKS: { r: Route; icon: string; label: string }[] = [
   { r: { name: "albums" }, icon: "disc", label: "Álbuns" },
   { r: { name: "queue" }, icon: "queue", label: "Fila" },
 ];
-const TOOLS: typeof LINKS = [
-  { r: { name: "eq" }, icon: "eq", label: "Equalizador" },
-  { r: { name: "settings" }, icon: "gear", label: "Configurações" },
-];
 
 async function refresh() {
   status.value = await api.status();
@@ -106,18 +102,15 @@ async function logout() {
       <div class="flex min-h-0 flex-1">
         <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
           <span class="mb-3 flex items-center gap-2 px-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
-          <template v-for="(group, g) in [LINKS, TOOLS]" :key="g">
-            <hr v-if="g" class="my-2 border-app-border" />
-            <button
-              v-for="l in group"
-              :key="l.label"
-              class="flex items-center gap-3 rounded-app px-3 py-2 text-left font-medium"
-              :class="route.name === l.r.name ? 'bg-app-accent-soft text-app-accent' : 'text-app-text hover:bg-app-card'"
-              @click="go(l.r)"
-            >
-              <Icon :name="l.icon" /> {{ l.label }}
-            </button>
-          </template>
+          <button
+            v-for="l in LINKS"
+            :key="l.label"
+            class="flex items-center gap-3 rounded-app px-3 py-2 text-left font-medium"
+            :class="route.name === l.r.name ? 'bg-app-accent-soft text-app-accent' : 'text-app-text hover:bg-app-card'"
+            @click="go(l.r)"
+          >
+            <Icon :name="l.icon" /> {{ l.label }}
+          </button>
           <div class="mt-auto flex items-center gap-2 px-2 text-xs text-app-text-muted">
             <span class="h-2 w-2 rounded-full" :class="ready ? 'bg-app-accent' : 'bg-app-danger'" />
             {{ ready ? "Player conectado" : "Conectando o player…" }}

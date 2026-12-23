@@ -11,6 +11,8 @@ import { nav, notify } from "../src/library";
 import { player } from "../src/player";
 
 let loggedIn = true;
+let dspOn = true;
+let dspRunning = true;
 let w: VueWrapper;
 const page = { items: [], total: 0, next: null };
 const calls = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd).length;
@@ -25,7 +27,7 @@ const space = (el: Element, repeat = false) => {
 };
 
 beforeEach(async () => {
-  loggedIn = true;
+  loggedIn = dspOn = dspRunning = true;
   player.state = null;
   nav.stack = [{ name: "home" }];
   invoke.mockReset();
@@ -36,7 +38,8 @@ beforeEach(async () => {
     if (cmd === "lib_profile") return { id: "eu", name: "Ana", image: "foto.jpg" };
     if (cmd === "lib_queue") return { current: null, next: [] };
     if (cmd.startsWith("lib_")) return page;
-    if (cmd.startsWith("dsp")) return { volume: 100 };
+    if (cmd === "dsp_get") return { volume: 100, enabled: dspOn, preset: null };
+    if (cmd === "dsp_status") return { running: dspRunning };
   });
   w = mount(App, { attachTo: document.body });
   await flushPromises();
@@ -130,4 +133,30 @@ test("Anterior volta ao começo da música, e só no comecinho vai para a de ant
   expect(await click(1000, 0)).toEqual([0, 1]);
   // Conta o tempo desde a última atualização do player.
   expect(await click(2500, 900)).toEqual([1, 0]);
+});
+
+test("equalizador e configurações saem do menu lateral; o EQ abre pela barra e volta", async () => {
+  expect(w.get("aside").text()).not.toMatch(/Equalizador|Configurações/);
+  const eq = () => w.get("footer [aria-label=Equalizador]");
+  await eq().trigger("click");
+  expect(nav.stack[nav.stack.length - 1].name).toBe("eq");
+  await eq().trigger("click");
+  expect(nav.stack).toEqual([{ name: "home" }]);
+  await w.get("[aria-label='Sua conta']").trigger("click");
+  await w.findAll("button").find((b) => b.text() === "Configurações")!.trigger("click");
+  expect(nav.stack[nav.stack.length - 1].name).toBe("settings");
+});
+
+test("botão do EQ fica verde só com o DSP ligado e rodando", async () => {
+  const green = async () => {
+    w.unmount();
+    w = mount(App, { attachTo: document.body });
+    await flushPromises();
+    return w.get("footer [aria-label=Equalizador]").classes("bg-app-accent");
+  };
+  expect(await green()).toBe(true);
+  dspRunning = false;
+  expect(await green()).toBe(false);
+  [dspOn, dspRunning] = [false, true];
+  expect(await green()).toBe(false);
 });

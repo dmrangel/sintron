@@ -250,3 +250,14 @@ pub fn start(app: AppHandle) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::DspSettings;
+
+    /// O equalizador é o propósito do app: numa instalação nova ele já vem ligado.
+    #[test]
+    fn dsp_ligado_por_padrao() {
+        assert!(DspSettings::default().enabled);
+    }
+}
