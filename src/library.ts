@@ -43,6 +43,7 @@ export const lib = {
   album: (id: string, offset: number) => invoke<{ info: Item; page: Page }>("lib_album", { id, offset }),
   artist: (id: string) => invoke<Item>("lib_artist", { id }),
   artistAlbums: (id: string, offset: number) => invoke<Page>("lib_artist_albums", { id, offset }),
+  artistSongs: (id: string, offset: number) => invoke<Page>("lib_artist_songs", { id, offset }),
   recent: () => invoke<Page>("lib_recent"),
   top: (kind: "tracks" | "artists") => invoke<Page>("lib_top", { kind }),
   queue: () => invoke<{ current: Item | null; next: Item[] }>("lib_queue"),
@@ -212,6 +213,7 @@ export type CollectionRoute = { name: "liked" } | { name: "playlist"; item: Item
 export type Route =
   | { name: "home" | "search" | "playlists" | "albums" | "queue" | "eq" | "settings" }
   | { name: "artist"; id: string }
+  | { name: "artist-songs"; id: string; artist: string }
   | CollectionRoute;
 
 export const nav = reactive<{ stack: Route[] }>({ stack: [{ name: "home" }] });
@@ -270,6 +272,30 @@ export function usePaged(key: string, load: (offset: number) => Promise<Page>) {
   }
   more();
   return { s, more };
+}
+
+// ---- Músicas do artista ----
+/** Tira as repetidas (single e álbum), mantendo a primeira de cada. */
+export function unique(items: Item[]): Item[] {
+  const seen = new Map<string, Song[]>();
+  return items.filter((i) => {
+    const s = songOf(i);
+    const same = seen.get(songKey(s)) ?? [];
+    if (same.some((x) => sameSong(x, s))) return false;
+    seen.set(songKey(s), [...same, s]);
+    return true;
+  });
+}
+/** Mais conhecidas: a consulta própria saiu da API em fev/2026; a busca pelo artista traz as mais relevantes antes. */
+export async function artistTop(a: Item): Promise<Item[]> {
+  const r = await lib.search(`artist:"${a.name.replace(/"/g, "")}"`, "track");
+  // A busca é por nome: tira os homônimos.
+  return unique(r.tracks.items.filter((t) => t.artists.some((x) => x.id === a.id))).slice(0, 5);
+}
+/** As páginas podem vir sem nada novo e a tela pede a seguinte sozinha: a pausa poupa a cota do Spotify. */
+export async function artistSongs(id: string, offset: number): Promise<Page> {
+  if (offset) await new Promise((r) => setTimeout(r, 400));
+  return lib.artistSongs(id, offset);
 }
 
 const plain = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();

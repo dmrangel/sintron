@@ -77,6 +77,7 @@ fn main() {
             library::lib_album,
             library::lib_artist,
             library::lib_artist_albums,
+            library::lib_artist_songs,
             library::lib_recent,
             library::lib_top,
             library::lib_queue,

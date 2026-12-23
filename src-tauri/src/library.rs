@@ -6,7 +6,8 @@
 //! - faixas de playlist: `/playlists/{id}/items`, chave `item` (`track` está obsoleta)
 //! - total de faixas da playlist: `items.total` (`tracks.total` está obsoleto)
 //! - salvar/remover/consultar curtidas: `/me/library` e `/me/library/contains` com `uris` (máx. 40)
-//! Não existem para apps pessoais: recomendações, artistas relacionados e playlists editoriais (404).
+//! - vários álbuns (`/albums?ids=`): de volta ao nível Personal em dez/2026, já com as 50 primeiras faixas
+//! Não existem para apps pessoais: principais músicas do artista (saiu em fev/2026), recomendações, artistas relacionados e playlists editoriais (404).
 
 use crate::AppState;
 use reqwest::Method;
@@ -232,13 +233,17 @@ pub async fn lib_album(app: AppHandle, id: String, offset: u64) -> Result<Detail
     } else {
         page(&get(app, format!("/albums/{id}/tracks"), paging(50, offset)).await?, None)
     };
-    // Faixas de álbum vêm sem capa nem álbum: completa com os do próprio álbum.
-    let thumb = image(&v["images"], THUMB);
-    for t in &mut p.items {
-        t.image = thumb.clone();
-        t.album = Some(Ref { id: info.id.clone(), name: info.name.clone() });
-    }
+    in_album(&mut p.items, &v);
     Ok(Detail { info, page: p })
+}
+
+/// Faixas de álbum vêm sem capa nem álbum: completa com os do próprio álbum.
+fn in_album(tracks: &mut [Item], album: &Value) {
+    let thumb = image(&album["images"], THUMB);
+    for t in tracks {
+        t.image = thumb.clone();
+        t.album = Some(Ref { id: text(&album["id"]), name: text(&album["name"]) });
+    }
 }
 
 #[tauri::command]
@@ -253,6 +258,39 @@ pub async fn lib_artist_albums(app: AppHandle, id: String, offset: u64) -> Resul
     let mut q = paging(10, offset);
     q.push(("include_groups", "album,single".into()));
     Ok(page(&get(app, format!("/artists/{id}/albums"), q).await?, None))
+}
+
+/// Faixas do álbum em que o artista canta (coletâneas e participações trazem as de outros).
+fn songs_by(artist: &str, album: &Value, tracks: &Value) -> Vec<Item> {
+    let mut items = page(tracks, None).items;
+    items.retain(|t| t.artists.iter().any(|a| a.id == artist));
+    in_album(&mut items, album);
+    items
+}
+
+/// Todas as músicas do artista, 10 lançamentos por vez (2 pedidos). `total` e `next` contam lançamentos.
+#[tauri::command]
+pub async fn lib_artist_songs(app: AppHandle, id: String, offset: u64) -> Result<Page, String> {
+    check_id(&id)?;
+    let mut q = paging(10, offset);
+    q.push(("include_groups", "album,single,compilation,appears_on".into()));
+    let albums = page(&get(app.clone(), format!("/artists/{id}/albums"), q).await?, None);
+    let mut out = Page { items: vec![], total: albums.total, next: albums.next };
+    if albums.items.is_empty() {
+        return Ok(out);
+    }
+    let ids = albums.items.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(",");
+    let v = get(app.clone(), "/albums", vec![("ids", ids)]).await?;
+    for album in v["albums"].as_array().into_iter().flatten().filter(|a| a.is_object()) {
+        out.items.extend(songs_by(&id, album, &album["tracks"]));
+        let mut next = page(&album["tracks"], None).next;
+        while let Some(o) = next {
+            let more = get(app.clone(), format!("/albums/{}/tracks", text(&album["id"])), paging(50, o)).await?;
+            out.items.extend(songs_by(&id, album, &more));
+            next = page(&more, None).next;
+        }
+    }
+    Ok(out)
 }
 
 /// Tocadas recentemente, sem repetir faixa (paginação por cursor: só a primeira página).
@@ -368,6 +406,16 @@ mod tests {
         assert_eq!(item(&album).unwrap().image.as_deref(), Some("m"), "card usa a de 300 px");
         assert_eq!(i.album.unwrap().id, "al");
         assert!(item(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn musicas_do_artista_em_coletanea() {
+        let mut other = track("t2");
+        other["artists"] = json!([{ "id": "zz", "name": "Outro" }]);
+        let album = json!({ "id": "col", "name": "Coletânea", "images": [{ "url": "c", "width": 64 }] });
+        let r = songs_by("a2", &album, &json!({ "items": [track("t1"), other], "next": null }));
+        assert_eq!(r.len(), 1, "a faixa de outro artista fica de fora");
+        assert_eq!((r[0].id.as_str(), r[0].image.as_deref(), r[0].album.as_ref().unwrap().id.as_str()), ("t1", Some("c"), "col"));
     }
 
     #[test]

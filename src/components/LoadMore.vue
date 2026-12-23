@@ -16,7 +16,8 @@ const io = new IntersectionObserver(
 );
 onMounted(() => io.observe(el.value!));
 onUnmounted(() => io.disconnect());
-watch(() => props.state.loading, tryMore, { flush: "post" });
+// `next` também: uma página vazia não muda a altura da lista, e do cache ela chega sem `loading` ser notado.
+watch(() => [props.state.loading, props.state.next], tryMore, { flush: "post" });
 </script>
 
 <template>

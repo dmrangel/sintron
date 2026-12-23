@@ -8,6 +8,7 @@ import ProfileMenu from "./components/ProfileMenu.vue";
 import SetupCard from "./components/SetupCard.vue";
 import { attempt, back, forget, go, loadProfile, nav, notify, profile, routeKey, toast, type Route } from "./library";
 import ArtistPage from "./pages/ArtistPage.vue";
+import ArtistSongsPage from "./pages/ArtistSongsPage.vue";
 import CollectionPage from "./pages/CollectionPage.vue";
 import GridPage from "./pages/GridPage.vue";
 import HomePage from "./pages/HomePage.vue";
@@ -150,6 +151,7 @@ async function logout() {
           <CollectionPage v-else-if="route.name === 'liked' || route.name === 'playlist' || route.name === 'album'" :route="route" />
           <GridPage v-else-if="route.name === 'playlists' || route.name === 'albums'" :kind="route.name" />
           <ArtistPage v-else-if="route.name === 'artist'" :id="route.id" />
+          <ArtistSongsPage v-else-if="route.name === 'artist-songs'" :id="route.id" :artist="route.artist" />
           <QueuePage v-else-if="route.name === 'queue'" />
           <EqPage v-else-if="route.name === 'eq'" />
           <SettingsPage v-else />
