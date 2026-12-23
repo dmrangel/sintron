@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { nextTick } from "vue";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -25,6 +25,9 @@ beforeEach(() => {
   invoke.mockImplementation(async (cmd: string, a: { uris: string[] }) => cmd === "lib_are_liked" ? a.uris.map((u) => u === uri(2)) : cmd === "lib_liked" ? none : undefined);
   player.state = null;
 });
+
+// Consulta pendente de um teste não pode sobrar para o próximo (o relógio falso é trocado).
+afterEach(settle);
 
 test("consulta em lotes de no máximo 40, sem repetir", async () => {
   checkLikes(Array.from({ length: 100 }, (_, i) => song(i)));
@@ -181,4 +184,28 @@ test("abrir e fechar logo não lê a lista toda", async () => {
   checkLikes([song(1)]);
   await vi.advanceTimersByTimeAsync(30_000);
   expect(pagesRead()).toEqual([0]);
+});
+
+// 23/12/2026: com a cota de consultar curtidas esgotada, o coração sumia da busca e de todas as listas.
+test("sem conseguir consultar, o coração continua lá e curte", async () => {
+  let fail = (_: string) => {};
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "lib_are_liked" ? new Promise((_, no) => (fail = no)) : cmd === "lib_liked" ? Promise.reject("cota") : Promise.resolve());
+  const w = mount(TrackList, { props: { items: [track(1), track(2, { uri: "spotify:local:x" })] } });
+  await settle();
+  expect(w.find("[aria-label=Curtir]").exists()).toBe(false);
+  fail("a cota do Spotify acabou");
+  await settle();
+  // Arquivo local não pode ser curtido.
+  expect(w.findAll("[aria-label=Curtir]").length).toBe(1);
+  await w.get("[aria-label=Curtir]").trigger("click");
+  await settle();
+  expect(invoke).toHaveBeenCalledWith("lib_set_liked", { uris: [uri(1)], liked: true });
+  expect(w.find("[aria-label='Remover das curtidas']").exists()).toBe(true);
+});
+
+test("curtir sem saber o estado volta a desconhecido se o Spotify recusar", async () => {
+  invoke.mockRejectedValue("cota");
+  await toggleLike(song(1));
+  expect(likes.has(uri(1))).toBe(false);
 });

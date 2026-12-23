@@ -62,6 +62,13 @@ O áudio do Spotify é protegido e não chega ao código do app, por isso o cabo
 5. Na primeira vez, com uma música tocando, mande a saída do **Microsoft Edge** para "CABLE Input" no Mixer de volume
    do Windows. O app avisa quando isso falta.
 
+## Compartilhando o som (Parsec)
+
+Com o cancelamento de eco ligado, o Parsec captura todas as saídas do computador, inclusive o cabo, por onde passa o som ainda
+sem equalização e em volume cheio. Para o convidado ouvir só o som equalizado, no computador que hospeda, em **Settings > Host**:
+desligue **Echo Cancelling** e escolha em **Audio** a mesma saída do Sintron. O convidado passa a ouvir tudo o que toca
+nessa saída, inclusive a voz dele se vocês conversam pelo Discord.
+
 ## Limites
 
 - Qualidade: AAC 256 kbps, o máximo do Web Playback SDK. Sem download nem gravação.

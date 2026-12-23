@@ -93,7 +93,8 @@ export function forget(prefix = "") {
 // ---- Curtidas ----
 /** O que está na biblioteca (músicas curtidas, álbuns e playlists salvos), por URI, comuns às listas e à barra do player. Ausente = ainda não sabemos. */
 export const likes = reactive(new Map<string, boolean>());
-const asking = new Set<string>();
+/** Consultas em andamento. */
+const asking = shallowReactive(new Set<string>());
 let wanted: string[] = [];
 const isTrack = (uri: string) => uri.startsWith("spotify:track:");
 const isSavable = (uri: string) => /^spotify:(track|album|playlist):/.test(uri);
@@ -127,6 +128,9 @@ const likedVersions = (s: Song) =>
 export function isLiked(s: Song): boolean | undefined {
   return likes.get(s.uri) || likedVersions(s).length > 0 || likes.get(s.uri);
 }
+
+/** Mostra o coração? Só some durante a consulta: se ela falhar (cota), ainda dá para curtir. */
+export const canLike = (s: Song) => isLiked(s) !== undefined || (isSavable(s.uri) && !asking.has(s.uri));
 
 /** Músicas da própria lista de curtidas. */
 export function markLiked(songs: Song[]) {
@@ -237,7 +241,7 @@ async function flushLikes() {
       // Se o usuário clicou no coração durante a consulta, vale o clique.
       part.forEach((u, n) => likes.get(u) === before[n] && likes.set(u, r[n]));
     } catch {
-      // Sem permissão ou cota: sem coração. Não insiste nos lotes seguintes; tenta ao reabrir a lista.
+      // Sem permissão ou cota: coração vazio, que ainda curte. Não insiste nos lotes seguintes; tenta ao reabrir a lista.
       all.slice(i).forEach((u) => asking.delete(u));
       return;
     }
@@ -250,7 +254,12 @@ const saving = new Set<string>();
 export async function toggleLike(s: Song) {
   const was = isLiked(s);
   const key = songKey(s);
-  if (was === undefined || saving.has(key)) return;
+  if (!canLike(s) || saving.has(key)) return;
+  // Remover uma playlist própria a apaga: sem o perfil não dá para saber de quem ela é.
+  if (was && s.uri.includes(":playlist:") && !profile.value) {
+    await attempt(() => Promise.reject("o Spotify ainda não informou seu perfil; tente remover esta playlist mais tarde"));
+    return;
+  }
   saving.add(key);
   const uris = was ? [...new Set([s.uri, ...likedVersions(s)])].slice(0, 40) : [s.uri];
   const before = uris.map((u) => likes.get(u));
@@ -274,8 +283,9 @@ export async function loadProfile() {
     // Sem nome e foto o menu continua funcionando.
   }
 }
-/** Álbuns e playlists de outras pessoas. Remover uma playlist própria seria apagá-la: essas ficam de fora. */
-export const canSave = (i: Item) => i.kind === "album" || (i.kind === "playlist" && !!i.owner && !!profile.value && i.owner !== profile.value.id);
+/** Álbuns e playlists de outras pessoas. Remover uma playlist própria seria apagá-la: essas ficam de fora
+ * (sem o perfil não sabemos quais são: o coração aparece, mas toggleLike não remove). */
+export const canSave = (i: Item) => i.kind === "album" || (i.kind === "playlist" && !!i.owner && i.owner !== profile.value?.id);
 
 // ---- Rotas ----
 /** Telas com lista de faixas. */
