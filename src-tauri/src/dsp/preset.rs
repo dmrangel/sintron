@@ -235,7 +235,7 @@ pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
     }
 
     let mut cfg = json!({
-        "title": format!("Spotron - {}", preset.name),
+        "title": format!("Sintron - {}", preset.name),
         "devices": {
             "samplerate": devices.samplerate,
             "capture_samplerate": devices.samplerate,
@@ -383,7 +383,7 @@ mod tests {
         let d = Devices::default();
         let cfgs = [to_camilla(&tudo, &d, true), to_camilla(&mono, &d, true), to_camilla(&p, &d, true), to_camilla(&nada, &d, true), to_camilla(&xf, &d, true), to_camilla(&race, &d, true), to_camilla(&so_race, &d, true)];
         for (i, cfg) in cfgs.iter().enumerate() {
-            let f = std::env::temp_dir().join(format!("spotron_test_{i}.yml"));
+            let f = std::env::temp_dir().join(format!("sintron_test_{i}.yml"));
             std::fs::write(&f, cfg.to_string()).unwrap();
             let out = std::process::Command::new(&bin).arg("-c").arg(&f).output().unwrap();
             let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);

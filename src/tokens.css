@@ -1,6 +1,10 @@
 /* Camada de tokens do app: os componentes usam SÓ estes nomes (--app-*), nunca cores fixas.
    Cada tema (themes/*.css) define os valores de base. */
 :root {
+  /* Iguais em todos os temas (bloco html de variables.css). */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
   --app-bg: var(--surface-1);
   --app-panel: var(--surface-2);
   --app-card: var(--surface-3);
@@ -11,6 +15,7 @@
   --app-text-muted: var(--color-text-tertiary);
   --app-accent: var(--color-brand);
   --app-accent-soft: var(--color-brand-highlight);
+  --app-on-accent: var(--color-accent-contrast);
   --app-danger: var(--color-red);
   --app-radius-sm: var(--radius-sm);
   --app-radius: var(--radius-md);

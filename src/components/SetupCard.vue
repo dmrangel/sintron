@@ -35,7 +35,7 @@ async function login() {
 
 <template>
   <div class="mx-auto mt-16 max-w-lg rounded-app-lg bg-app-card p-6 shadow-lg">
-    <h1 class="mb-1 text-xl font-bold text-app-text-strong">Bem-vindo ao Spotron</h1>
+    <h1 class="mb-1 text-xl font-bold text-app-text-strong">Bem-vindo ao Sintron</h1>
 
     <template v-if="!status.client_id">
       <p class="mb-4 text-sm">
@@ -50,14 +50,14 @@ async function login() {
           class="flex-1 rounded-app border border-app-border bg-app-panel px-3 py-2 text-app-text-strong outline-none focus:border-app-accent"
           @keydown.enter="saveClientId"
         />
-        <button class="rounded-app bg-app-accent px-4 py-2 font-semibold text-app-bg" @click="saveClientId">Salvar</button>
+        <button class="rounded-app bg-app-accent px-4 py-2 font-semibold text-app-on-accent" @click="saveClientId">Salvar</button>
       </div>
     </template>
 
     <template v-else>
       <p class="mb-4 text-sm">Entre com a sua conta Spotify Premium. O login abre no navegador.</p>
       <button
-        class="w-full rounded-app bg-app-accent px-4 py-2 font-semibold text-app-bg disabled:opacity-50"
+        class="w-full rounded-app bg-app-accent px-4 py-2 font-semibold text-app-on-accent disabled:opacity-50"
         :disabled="busy"
         @click="login"
       >

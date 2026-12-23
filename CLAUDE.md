@@ -1,7 +1,8 @@
 # Contexto
+Sintron (chamava Spotron até 23/12/2026; config::migrate_from_spotron move os dados antigos).
 Player Spotify para Windows: Tauri 2 (UI) + Spotify Web Playback SDK numa janela do Edge `--app`
 com perfil próprio + Web API (OAuth PKCE) + CamillaDSP (sidecar, capturando do VB-CABLE).
-Plano completo em PLANO.md. Fase 0 concluída em 17/11/2026.
+Plano completo em PLANO.md. Fases 0 a 3 concluídas (23/12/2026).
 O SDK NÃO roda no WebView2 do Tauri: o Spotify recusa a licença Widevine dele (HTTP 403).
 O Edge do player deve usar o Widevine EMBUTIDO: o baixado pelo component updater (4.10.3112.0) também
 leva 403 (faixas pulando). player.rs::pin_bundled_widevine cuida disso; não usar --disable-component-update.
@@ -9,13 +10,17 @@ Testes de reprodução devem ser econômicos (poucas faixas, um dispositivo).
 Trabalhar uma fase por vez, respeitando os critérios de aceite.
 
 # Regras
+- Todo erro encontrado (pelo usuário ou em teste) ganha um teste automático que falharia com ele, no mesmo
+  commit da correção: `npm test` (UI, em tests/), `cargo test` (src-tauri) ou, se depende de janela ou
+  processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca).
+  Antes de cada commit: `npm test`, `npm run typecheck` e `cargo test`.
 - Nunca implementar download, cache offline ou gravação de faixas. A captura do VB-CABLE é só
   para DSP e análise em memória (FFT); nada de áudio vai para disco.
 - O librespot foi descartado (o Spotify recusa a chave de áudio desta conta, librespot#1649).
   Não reintroduzir sem evidência nova. Registro em spikes/arquivo/librespot/.
 - Antes de usar qualquer endpoint da Web API, recurso do SDK ou config do CamillaDSP, conferir a
   documentação atual: o Spotify restringiu o modo de desenvolvimento em 2024 e 2026
-  (busca máx. 10 por página; itens só de playlists próprias/colaborativas; endpoints removidos).
+  (hoje nível "Personal"). Limites conferidos em 23/12/2026 no topo de src-tauri/src/library.rs.
   Versão fixada: CamillaDSP 4.1.3 (não usar 5.0-beta).
 - OAuth: Authorization Code com PKCE. Redirect em http://127.0.0.1:<porta>/callback
   (o Spotify não aceita `localhost`).
@@ -28,12 +33,15 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.
 - Frontend: Vue 3 + Tailwind. Componentes usam só tokens --app-* (tokens.css), nunca cores fixas.
-- Valores de tema vêm de packages/assets/styles/variables.scss do repositório modrinth/code.
+- Valores de tema vêm de packages/assets/styles/variables.css do repositório modrinth/code.
   Copiar valores, não inventar. Ler o LICENSE do pacote antes de copiar arquivos inteiros.
   Nunca usar logo, nome ou ícones da marca Modrinth.
 - Nunca commitar Client ID secreto, tokens ou refresh tokens (o fluxo PKCE não usa client secret).
 
 # Ambiente
+- O app do Claude é empacotado (MSIX): o que um processo aberto por ele grava em %APPDATA% e %LOCALAPPDATA%
+  vai para `Packages\Claude_*\LocalCache`, invisível para o Sintron aberto pelo usuário. Abrir o app pelo
+  terminal do usuário (painel Terminal), não por Bash/PowerShell da sessão, para usar os dados reais.
 - Sessões na nuvem (Linux) não têm áudio, Windows, Widevine nem VB-CABLE: lá só se escreve e
   compila código. Os testes de áudio rodam na máquina Windows do usuário.
 - Na máquina do usuário: Rust 1.100 MSVC, Build Tools 2022, Python 3.14 (pip global quebrado ao

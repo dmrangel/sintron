@@ -18,6 +18,8 @@ export interface PlayerState {
   paused: boolean;
   position: number;
   duration: number;
+  shuffle: boolean;
+  repeat: 0 | 1 | 2;
   ts: number;
   track: Track | null;
   error?: string;
@@ -27,17 +29,18 @@ export interface Status {
   client_id: string | null;
   logged_in: boolean;
   device_ready: boolean;
+  needs_relogin: boolean;
   redirect_uri: string;
 }
 
-export const player = reactive<{ state: PlayerState | null; logs: string[] }>({ state: null, logs: [] });
+export const player = reactive<{ state: PlayerState | null; logs: { at: number; text: string }[] }>({ state: null, logs: [] });
 
 export function startListening() {
   listen<PlayerState>("player-state", (e) => {
     player.state = e.payload;
   });
   listen<string>("player-log", (e) => {
-    player.logs = [...player.logs.slice(-49), e.payload];
+    player.logs = [...player.logs.slice(-99), { at: Date.now(), text: e.payload }];
   });
 }
 
@@ -48,6 +51,7 @@ export const api = {
   logout: () => invoke<void>("logout"),
   playUri: (input: string) => invoke<string>("play_uri", { input }),
   transferHere: () => invoke<void>("transfer_here"),
+  openLyrics: () => invoke<void>("open_lyrics"),
   pause: () => invoke<void>("pause"),
   resume: () => invoke<void>("resume"),
   next: () => invoke<void>("next"),
@@ -55,6 +59,22 @@ export const api = {
   seek: (positionMs: number) => invoke<void>("seek", { positionMs: Math.round(positionMs) }),
   setVolume: (percent: number) => invoke<void>("set_volume", { percent: Math.round(percent) }),
 };
+
+/** Posição agora, em ms: a página do SDK só informa a cada 1 s, o resto é interpolado. */
+export function positionAt(now = Date.now()) {
+  const s = player.state;
+  if (!s) return 0;
+  return Math.min(s.paused ? s.position : s.position + (now - s.ts), s.duration);
+}
+
+/** Como nos outros players: depois de 3 s volta ao começo da música; antes disso, vai para a anterior. */
+export const previous = () => (positionAt() > 3000 ? api.seek(0) : api.prev());
+
+/** A faixa atual no formato usado para reconhecer a mesma música nas listas. */
+export function currentSong() {
+  const s = player.state;
+  return s?.track ? { uri: s.track.uri, name: s.track.name, artists: s.track.artists, ms: s.duration } : null;
+}
 
 export function fmtTime(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));

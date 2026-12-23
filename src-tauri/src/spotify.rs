@@ -21,12 +21,18 @@ const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
 const SCOPES: &str = "streaming user-read-email user-read-private user-read-playback-state \
     user-modify-playback-state user-read-currently-playing playlist-read-private \
-    playlist-read-collaborative user-library-read";
+    playlist-read-collaborative user-library-read user-library-modify user-read-recently-played \
+    user-top-read";
 
 pub struct Spotify {
     http: Client,
     tokens: Mutex<Option<Tokens>>,
+    /// Uma renovação por vez: duas simultâneas com o mesmo refresh token podem invalidar uma à outra.
+    refreshing: Mutex<()>,
 }
+
+/// Mensagem quando o refresh token venceu ou foi revogado (a UI volta para a tela de login).
+pub const SESSION_EXPIRED: &str = "sua sessão no Spotify expirou; entre de novo";
 
 fn random_b64(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
@@ -39,11 +45,20 @@ impl Spotify {
         Self {
             http: Client::builder().timeout(Duration::from_secs(20)).build().expect("cliente HTTP"),
             tokens: Mutex::new(config::load_tokens()),
+            refreshing: Mutex::new(()),
         }
     }
 
     pub fn logged_in(&self) -> bool {
         self.tokens.lock().unwrap().is_some()
+    }
+
+    /// O login atual não tem todas as permissões que esta versão pede?
+    pub fn missing_scopes(&self) -> bool {
+        self.tokens.lock().unwrap().as_ref().is_some_and(|t| {
+            let have: Vec<&str> = t.scope.as_deref().unwrap_or("").split_whitespace().collect();
+            SCOPES.split_whitespace().any(|s| !have.contains(&s))
+        })
     }
 
     pub fn logout(&self) {
@@ -55,19 +70,26 @@ impl Spotify {
         let r = self.http.post(TOKEN_URL).form(form).send().map_err(|e| format!("token: {e}"))?;
         let status = r.status();
         let body: Value = r.json().map_err(|e| format!("token: {e}"))?;
+        if body["error"] == "invalid_grant" {
+            return Err(SESSION_EXPIRED.into());
+        }
         if !status.is_success() {
             return Err(format!("token: HTTP {status} {}", body["error_description"].as_str().unwrap_or("")));
         }
         Ok(body)
     }
 
-    fn store(&self, resp: &Value, old_refresh: Option<String>) -> Result<(), String> {
+    fn store(&self, resp: &Value, old: Option<&Tokens>) -> Result<(), String> {
         let t = Tokens {
             access_token: resp["access_token"].as_str().ok_or("token sem access_token")?.to_owned(),
             // O Spotify pode não devolver um refresh token novo na renovação: manter o antigo.
-            refresh_token: resp["refresh_token"].as_str().map(str::to_owned).or(old_refresh).ok_or("token sem refresh_token")?,
+            refresh_token: resp["refresh_token"].as_str().map(str::to_owned).or(old.map(|o| o.refresh_token.clone())).ok_or("token sem refresh_token")?,
             expires_at: config::now_secs() + resp["expires_in"].as_u64().unwrap_or(3600),
-            scope: resp["scope"].as_str().map(str::to_owned),
+            scope: resp["scope"].as_str().map(str::to_owned).or(old.and_then(|o| o.scope.clone())),
+            authorized_at: match old {
+                Some(o) => o.authorized_at,
+                None => Some(config::now_secs()),
+            },
         };
         config::save_tokens(&t)?;
         *self.tokens.lock().unwrap() = Some(t);
@@ -111,7 +133,7 @@ impl Spotify {
             }
             let q: std::collections::HashMap<_, _> = full.query_pairs().into_owned().collect();
             let ok = q.get("state") == Some(&state) && q.contains_key("code");
-            let msg = if ok { "Login concluído. Pode fechar esta aba e voltar ao Spotron." } else { "Login falhou. Volte ao Spotron e tente de novo." };
+            let msg = if ok { "Login concluído. Pode fechar esta aba e voltar ao Sintron." } else { "Login falhou. Volte ao Sintron e tente de novo." };
             let html = format!("<!doctype html><meta charset=utf-8><p style=\"font:16px system-ui\">{msg}</p>");
             let header = tiny_http::Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
             let _ = req.respond(tiny_http::Response::from_string(html).with_header(header));
@@ -133,16 +155,31 @@ impl Spotify {
 
     /// Access token válido por pelo menos `min_left` segundos (renova se preciso).
     pub fn access_token(&self, client_id: &str, min_left: u64) -> Result<String, String> {
+        let valid = |t: &Tokens| t.expires_at > config::now_secs() + min_left;
         let current = self.tokens.lock().unwrap().clone().ok_or("não logado")?;
-        if current.expires_at > config::now_secs() + min_left {
+        if valid(&current) {
             return Ok(current.access_token);
         }
-        let resp = self.post_token(&[
+        let _one = self.refreshing.lock().unwrap();
+        // Outra thread pode ter renovado enquanto esperávamos.
+        let current = self.tokens.lock().unwrap().clone().ok_or("não logado")?;
+        if valid(&current) {
+            return Ok(current.access_token);
+        }
+        let resp = match self.post_token(&[
             ("grant_type", "refresh_token"),
             ("refresh_token", &current.refresh_token),
             ("client_id", client_id),
-        ])?;
-        self.store(&resp, Some(current.refresh_token))?;
+        ]) {
+            Ok(r) => r,
+            Err(e) => {
+                if e == SESSION_EXPIRED {
+                    self.logout();
+                }
+                return Err(e);
+            }
+        };
+        self.store(&resp, Some(&current))?;
         Ok(self.tokens.lock().unwrap().as_ref().unwrap().access_token.clone())
     }
 
@@ -156,16 +193,27 @@ impl Spotify {
         body: Option<Value>,
     ) -> Result<(u16, Value), String> {
         let token = self.access_token(client_id, 120)?;
+        let is_get = method == Method::GET;
         let mut req = self.http.request(method, format!("{API}{path}")).bearer_auth(token).query(query);
         req = match body {
             Some(b) => req.json(&b),
-            // Endpoints PUT/POST sem corpo exigem Content-Length: 0.
+            None if is_get => req,
+            // Endpoints PUT/POST/DELETE sem corpo exigem Content-Length: 0.
             None => req.header("Content-Length", "0"),
         };
         let r = req.send().map_err(|e| format!("{path}: {e}"))?;
         let status = r.status().as_u16();
+        let retry = r.headers().get("retry-after").and_then(|h| h.to_str().ok()).map(str::to_owned);
         let text = r.text().unwrap_or_default();
-        Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+        let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if status == 429 {
+            return Err(match (json["error"]["reason"].as_str(), retry) {
+                (Some("QUOTA_EXCEEDED"), _) => "a cota do seu app no Spotify acabou por enquanto; tente mais tarde".into(),
+                (_, Some(s)) => format!("o Spotify pediu uma pausa; tente de novo em {s} s"),
+                _ => "o Spotify pediu uma pausa; tente de novo daqui a pouco".into(),
+            });
+        }
+        Ok((status, json))
     }
 }
 

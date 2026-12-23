@@ -5,7 +5,7 @@ serve a página em http://127.0.0.1:8890/ para abrir no Chrome/Edge (de preferê
 --app com perfil próprio) e entrega o token salvo pelo Spike C (renovando se preciso).
 
     ..\\.venv\\Scripts\\python.exe browser_serve.py
-    start chrome --app=http://127.0.0.1:8890/ --user-data-dir=%LOCALAPPDATA%\\spotron-spike\\chrome
+    start chrome --app=http://127.0.0.1:8890/ --user-data-dir=%LOCALAPPDATA%\\sintron-spike\\chrome
 
 Só escuta em 127.0.0.1. O log da página vai para spike_a.log, como no Tauri.
 """

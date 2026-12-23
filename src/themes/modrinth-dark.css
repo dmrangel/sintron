@@ -1,5 +1,5 @@
-/* Tema padrão. Valores copiados de modrinth/code, packages/assets/styles/variables.scss,
-   bloco :root[data-theme='dark'] (conferido em 17/11/2026). Só valores; o arquivo é GPL-3.0.
+/* Tema padrão. Valores copiados de modrinth/code, packages/assets/styles/variables.css,
+   bloco :root[data-theme='dark'] (conferido em 23/12/2026). Só valores; o arquivo é GPL-3.0.
    A fonte não é definida nesse arquivo: usamos a pilha do sistema até decidir na Fase 3. */
 .theme-modrinth-dark {
   --surface-1: #16181c;
@@ -13,8 +13,6 @@
   --color-brand: #1bd96a;                       /* --color-green-500 no tema escuro */
   --color-brand-highlight: rgba(27, 217, 106, 0.25);
   --color-red: #ff496e;                         /* --color-red-500 no tema escuro */
-  --radius-sm: 0.5rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.25rem;
+  --color-accent-contrast: #000000;
+  color-scheme: dark;
 }

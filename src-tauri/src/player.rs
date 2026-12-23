@@ -4,11 +4,11 @@
 //! - Servidor local (127.0.0.1:PLAYER_PORT): serve a página do player, entrega o token (/token) e
 //!   recebe o estado do SDK (/state) e logs (/log), repassados à UI como eventos Tauri.
 //! - Edge: flags validadas no ram_bench.py (403 -> ~213 MB), preso a um Job Object (procjob.rs):
-//!   ao fechar (ou travar) o Spotron, o Edge do player morre junto.
+//!   ao fechar (ou travar) o Sintron, o Edge do player morre junto.
 
 use crate::config;
 use crate::AppState;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
@@ -16,7 +16,17 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const PLAYER_PORT: u16 = 8891;
-// O nome do dispositivo ("Spotron") fica na página do player.
+/// O Spotify não achou o nosso dispositivo (player fechou ou ainda está voltando).
+pub const GONE: &str = "o player ainda não está pronto; tente de novo em alguns segundos";
+
+/// Mensagem para uma resposta de erro dos comandos `/me/player`.
+pub fn http_error(status: u16, resp: &Value) -> String {
+    match status {
+        404 => GONE.into(),
+        _ => format!("Spotify respondeu HTTP {status} {}", resp["error"]["message"].as_str().unwrap_or("")),
+    }
+}
+// O nome do dispositivo ("Sintron") fica na página do player.
 const PAGE: &str = include_str!("../player/player.html");
 
 const EDGE_FLAGS: &[&str] = &[
@@ -47,6 +57,10 @@ const EDGE_FLAGS: &[&str] = &[
 ];
 
 fn edge_path() -> Option<PathBuf> {
+    // Só para teste: spikes/fase0/sdk/player_window_test.py aponta para um lançador que abre o Edge e sai.
+    if let Some(p) = std::env::var_os("SINTRON_EDGE") {
+        return Some(PathBuf::from(p));
+    }
     ["ProgramFiles(x86)", "ProgramFiles"]
         .iter()
         .filter_map(std::env::var_os)
@@ -56,40 +70,117 @@ fn edge_path() -> Option<PathBuf> {
 
 pub type Edge = crate::procjob::Managed;
 
-/// Tira a janela do Edge do player da barra de tarefas e do Alt+Tab (WS_EX_TOOLWINDOW). A janela
-/// continua "mostrada" fora da tela, então a reprodução não muda. Procura por até 15 s, porque o Edge
-/// cria a janela depois de alguns instantes.
+/// Esconde toda janela visível dos processos dados: fora da tela, sem botão na barra nem Alt+Tab. Ela
+/// continua "mostrada", então a reprodução não muda. Devolve quantas existem (0 = player sem janela).
 #[cfg(windows)]
-fn hide_from_taskbar(pid: u32) {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+fn hide_windows(pids: &[u32]) -> usize {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let (pid, found) = &mut *(lparam as *mut (u32, u32));
+    unsafe extern "system" fn visit(hwnd: HWND, ctx: LPARAM) -> BOOL {
+        let (pids, count) = &mut *(ctx as *mut (&[u32], usize));
         let mut owner = 0u32;
         GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner == *pid && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let tool = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
-            if tool != ex {
-                // O botão da barra só some depois de esconder e mostrar de novo.
-                ShowWindow(hwnd, SW_HIDE);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool);
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
-            *found += 1;
+        if !pids.contains(&owner) || IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        *count += 1;
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let tool = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &mut r);
+        // As coordenadas podem voltar escaladas pelo DPI: -32000 vira -26214 em 125%.
+        let on_screen = r.left > -10000 && r.top > -10000;
+        if tool != ex || on_screen {
+            // O botão da barra só some depois de esconder e mostrar de novo.
+            ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tool);
+            SetWindowPos(hwnd, std::ptr::null_mut(), -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         1
     }
+    let mut ctx = (pids, 0usize);
+    unsafe { EnumWindows(Some(visit), &mut ctx as *mut _ as LPARAM) };
+    ctx.1
+}
 
+/// Decide se o player caiu. Só o processo que abrimos encerrar não basta: o Edge pode passar o trabalho
+/// para outro do mesmo job (hipótese para o reinício em laço de 23/12/2026; o log diz qual foi o caso).
+/// Caiu quando não sobra processo, quando a janela que existia sumiu ou quando nenhuma apareceu em 20 s.
+#[derive(Default)]
+struct Watch {
+    had_window: bool,
+    missing: u32,
+}
+
+impl Watch {
+    fn died(&mut self, processes: usize, windows: usize, age_secs: u64) -> bool {
+        if windows > 0 {
+            (self.had_window, self.missing) = (true, 0);
+            return false;
+        }
+        self.missing += 1;
+        processes == 0 || (self.had_window && self.missing >= 4) || (!self.had_window && age_secs >= 20)
+    }
+}
+
+/// Vigia o Edge do player enquanto o app estiver aberto: mantém as janelas escondidas e, se ele fechar
+/// sem o app ter pedido, avisa a UI e reabre (com espera crescente, para não insistir em laço).
+#[cfg(windows)]
+pub fn supervise(app: AppHandle) {
+    use std::time::{Duration, Instant};
     std::thread::spawn(move || {
-        for _ in 0..30 {
-            let mut ctx: (u32, u32) = (pid, 0);
-            unsafe { EnumWindows(Some(visit), &mut ctx as *mut _ as LPARAM) };
-            if ctx.1 > 0 {
-                return;
+        let mut backoff = Duration::from_secs(1);
+        let (mut opened, mut last, mut watch) = (Instant::now(), 0, Watch::default());
+        let mut exit_logged = false;
+        loop {
+            let state = app.state::<AppState>();
+            let (mut open, mut died) = (false, false);
+            {
+                // Quem fecha de propósito (sair do app ou da conta) esvazia o slot; aí não há o que vigiar.
+                let mut slot = state.edge.lock().unwrap();
+                if let Some(e) = slot.as_mut() {
+                    if e.child.id() != last {
+                        exit_logged = false;
+                        (opened, last, watch) = (Instant::now(), e.child.id(), Watch::default());
+                    }
+                    let pids = e.pids();
+                    let windows = hide_windows(&pids);
+                    died = watch.died(pids.len(), windows, opened.elapsed().as_secs());
+                    open = !died;
+                    let exit = e.child.try_wait().ok().flatten();
+                    if died || (exit.is_some() && !exit_logged) {
+                        exit_logged = true;
+                        let exit = exit.map_or("ainda aberto".into(), |c| format!("saiu ({c})"));
+                        log_line(&app, &format!(
+                            "processo inicial do Edge {exit} após {} ms; {} processos e {windows} janelas no job",
+                            opened.elapsed().as_millis(), pids.len()));
+                    }
+                }
+                if died {
+                    slot.take();
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            if open && opened.elapsed() > Duration::from_secs(60) {
+                backoff = Duration::from_secs(1);
+            }
+            if died {
+                *state.device_id.lock().unwrap() = None;
+                let _ = app.emit("player-state", json!({ "device_id": null, "ready": false, "active": false, "paused": true,
+                    "position": 0, "duration": 0, "ts": 0, "shuffle": false, "repeat": 0, "track": null }));
+                log_line(&app, &format!("o Edge do player fechou; reabrindo em {} s", backoff.as_secs()));
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(60));
+                if state.spotify.logged_in() {
+                    if let Err(e) = ensure_edge(&app) {
+                        log_line(&app, &format!("Edge: {e}"));
+                    }
+                }
+            }
+            // Mais atento logo após abrir, que é quando o Edge cria janelas.
+            let fresh = open && opened.elapsed() < Duration::from_secs(20);
+            std::thread::sleep(Duration::from_millis(if fresh { 100 } else { 500 }));
         }
     });
 }
@@ -98,18 +189,18 @@ fn hide_from_taskbar(pid: u32) {
 /// 17/11/2026) e o servidor de licença do Spotify responde 403 para ele (faixas pulando); o embutido
 /// no Edge (4.10.3050.1) funciona. Remove a pasta baixada e põe um ARQUIVO vazio com o mesmo nome:
 /// o component updater não consegue instalar e o Edge segue com o embutido.
-fn pin_bundled_widevine(app: &AppHandle, profile: &std::path::Path) {
+fn pin_bundled_widevine(profile: &std::path::Path, log: impl Fn(&str)) {
     let p = profile.join("WidevineCdm");
     if p.is_dir() {
         match std::fs::remove_dir_all(&p) {
-            Ok(()) => log_line(app, "Widevine baixado no perfil removido (usando o embutido no Edge)"),
-            Err(e) => log_line(app, &format!("não removi {}: {e}", p.display())),
+            Ok(()) => log("Widevine baixado no perfil removido (usando o embutido no Edge)"),
+            Err(e) => log(&format!("não removi {}: {e}", p.display())),
         }
     }
     if !p.exists() {
         let _ = std::fs::create_dir_all(profile);
         if let Err(e) = std::fs::write(&p, b"") {
-            log_line(app, &format!("não criei o bloqueio do Widevine: {e}"));
+            log(&format!("não criei o bloqueio do Widevine: {e}"));
         }
     }
 }
@@ -118,23 +209,21 @@ fn pin_bundled_widevine(app: &AppHandle, profile: &std::path::Path) {
 pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut slot = state.edge.lock().unwrap();
-    if slot.as_mut().is_some_and(|e| e.running()) {
+    if slot.as_ref().is_some_and(|e| !e.pids().is_empty()) {
         return Ok(());
     }
     let exe = edge_path().ok_or("Microsoft Edge não encontrado")?;
     let profile = config::local_dir().join("edge-profile");
-    pin_bundled_widevine(app, &profile);
+    pin_bundled_widevine(&profile, |m| log_line(app, m));
     let mut cmd = Command::new(exe);
     cmd.arg(format!("--app=http://127.0.0.1:{PLAYER_PORT}/"))
         .arg(format!("--user-data-dir={}", profile.display()))
         .args(EDGE_FLAGS);
-    // Diagnóstico: SPOTRON_EDGE_DEBUG=1 liga o DevTools em 9223 (spikes/fase0/sdk/cdp_watch.py 9223).
-    if std::env::var_os("SPOTRON_EDGE_DEBUG").is_some() {
+    // Diagnóstico: SINTRON_EDGE_DEBUG=1 liga o DevTools em 9223 (spikes/fase0/sdk/cdp_watch.py 9223).
+    if std::env::var_os("SINTRON_EDGE_DEBUG").is_some() {
         cmd.arg("--remote-debugging-port=9223");
     }
     let edge = Edge::spawn(&mut cmd).map_err(|e| format!("não abri o Edge: {e}"))?;
-    #[cfg(windows)]
-    hide_from_taskbar(edge.child.id());
     *slot = Some(edge);
     log_line(app, "Edge do player aberto");
     Ok(())
@@ -164,7 +253,7 @@ fn respond(req: tiny_http::Request, code: u16, body: impl Into<Vec<u8>>, ctype: 
 /// Sobe o servidor local do player numa thread própria.
 pub fn start_server(app: AppHandle) -> Result<(), String> {
     let server = tiny_http::Server::http(("127.0.0.1", PLAYER_PORT))
-        .map_err(|e| format!("porta {PLAYER_PORT} ocupada: outro Spotron aberto? ({e})"))?;
+        .map_err(|e| format!("porta {PLAYER_PORT} ocupada: outro Sintron aberto? ({e})"))?;
     let server = Arc::new(server);
     std::thread::spawn(move || {
         for mut req in server.incoming_requests() {
@@ -205,4 +294,56 @@ pub fn start_server(app: AppHandle) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 23/12/2026: com o player fechado, a UI mostrava "HTTP 404 Device not found".
+    #[test]
+    fn player_sumido_tem_mensagem_clara() {
+        let v = json!({ "error": { "status": 404, "message": "Device not found" } });
+        assert_eq!(http_error(404, &v), GONE);
+        assert_eq!(http_error(500, &json!({ "error": { "message": "x" } })), "Spotify respondeu HTTP 500 x");
+    }
+
+    /// 17/11/2026: o Widevine baixado pelo Edge leva 403 na licença e as faixas pulam.
+    #[test]
+    fn widevine_baixado_e_bloqueado() {
+        let profile = std::env::temp_dir().join(format!("sintron_wv_{}", std::process::id()));
+        let wv = profile.join("WidevineCdm");
+        std::fs::create_dir_all(wv.join("4.10.3112.0")).unwrap();
+        pin_bundled_widevine(&profile, |_| ());
+        assert!(wv.is_file(), "a pasta baixada vira um arquivo, que o Edge não consegue substituir");
+        pin_bundled_widevine(&profile, |_| ());
+        assert!(wv.is_file());
+        std::fs::remove_dir_all(&profile).unwrap();
+    }
+
+    /// Sem as primeiras a música não começa com a janela escondida; a última desliga o Widevine inteiro.
+    #[test]
+    fn flags_do_edge() {
+        for f in ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--window-position=-32000,-32000"] {
+            assert!(EDGE_FLAGS.contains(&f), "{f}");
+        }
+        assert!(!EDGE_FLAGS.contains(&"--disable-component-update"));
+    }
+
+    #[test]
+    fn troca_de_processo_nao_e_queda() {
+        let mut w = Watch::default();
+        assert!(!w.died(3, 0, 1), "abrindo, ainda sem janela");
+        assert!(!w.died(8, 1, 2));
+        // Uma falha curta ao listar janelas não derruba o player.
+        assert!(!w.died(8, 0, 30) && !w.died(8, 1, 31));
+        // Janela fechada com processos sobrando: caiu depois de 4 checagens.
+        assert!((0..3).all(|_| !w.died(8, 0, 40)) && w.died(8, 0, 40));
+    }
+
+    #[test]
+    fn quedas() {
+        assert!(Watch::default().died(0, 0, 1), "nenhum processo");
+        assert!(Watch::default().died(5, 0, 20), "nunca mostrou janela");
+    }
 }

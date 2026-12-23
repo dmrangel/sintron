@@ -2,7 +2,7 @@
 //!
 //! O backend só faz duas coisas:
 //! - `get_token`: lê o access token salvo pelo Spike C (`api.py login` / `api.py token`)
-//!   em %APPDATA%\spotron-spike\tokens.json. Nada de token no repositório.
+//!   em %APPDATA%\sintron-spike\tokens.json. Nada de token no repositório.
 //! - `log`: imprime no terminal e acrescenta em `spike_a.log` (pasta atual) o que a página registra.
 
 use std::fs::OpenOptions;
@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 fn tokens_path() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
-    base.join("spotron-spike").join("tokens.json")
+    base.join("sintron-spike").join("tokens.json")
 }
 
 fn now_secs() -> u64 {

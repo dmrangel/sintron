@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Spotron",
+  "productName": "Sintron",
   "version": "0.1.0",
-  "identifier": "dev.spotron.app",
+  "identifier": "dev.sintron.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,11 +13,12 @@
     "windows": [
       {
         "label": "main",
-        "title": "Spotron",
+        "title": "Sintron",
         "width": 1000,
         "height": 680,
         "minWidth": 720,
-        "minHeight": 480
+        "minHeight": 480,
+        "additionalBrowserArgs": "--in-process-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
       }
     ],
     "security": {

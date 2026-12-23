@@ -2,7 +2,7 @@
 
 Abra o app com a depuração remota ligada (cmd):
     set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
-    target\\release\\spotron-fase0-sdk.exe
+    target\\release\\sintron-fase0-sdk.exe
 e rode, com o .venv de spikes/fase0:
     ..\\.venv\\Scripts\\python.exe cdp_watch.py
 

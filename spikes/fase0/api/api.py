@@ -1,13 +1,13 @@
 """Fase 0 / Spike C: login OAuth (Authorization Code + PKCE) e testes da Web API.
 
 Biblioteca padrão + truststore (no .venv de spikes/fase0). Tokens ficam em
-%APPDATA%\\spotron-spike\\ (fora do repositório). PY = ..\\.venv\\Scripts\\python.exe
+%APPDATA%\\sintron-spike\\ (fora do repositório). PY = ..\\.venv\\Scripts\\python.exe
 
 Uso:
     PY api.py login --client-id <CLIENT_ID>   # abre o navegador; salva o Client ID e os tokens
     PY api.py token                           # renova o access token se faltar < 10 min
     PY api.py test                            # testes só de leitura
-    PY api.py test --write                    # também transfere para "Spotron Fase0" e põe 1 faixa na fila
+    PY api.py test --write                    # também transfere para "Sintron Fase0" e põe 1 faixa na fila
 
 Pré-requisito: app em developer.spotify.com/dashboard com o redirect URI
 http://127.0.0.1:8888/callback (o Spotify não aceita "localhost").
@@ -54,9 +54,9 @@ SCOPES = " ".join([
     "playlist-read-collaborative",
     "user-library-read",
 ])
-DEVICE_NAME = "Spotron Fase0"
+DEVICE_NAME = "Sintron Fase0"
 
-STORE = Path(os.environ.get("APPDATA", Path.home())) / "spotron-spike"
+STORE = Path(os.environ.get("APPDATA", Path.home())) / "sintron-spike"
 CONFIG_FILE = STORE / "config.json"
 TOKENS_FILE = STORE / "tokens.json"
 

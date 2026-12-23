@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Gerado por gerar.py -->
+  <rect x="16" y="16" width="992" height="992" rx="228" fill="#16181c"/>
+  <path d="M668 262C616 214 566 200 504 200C392 200 312 252 312 338C312 432 400 462 512 478C654 498 742 548 742 664C742 776 652 830 532 830C424 830 330 800 280 742" fill="none" stroke="#1bd96a" stroke-width="146" stroke-linecap="round"/>
+  <g fill="none" stroke="#16181c">
+    <path stroke-width="56" d="M392 640Q260 810 392 980" transform="rotate(8 326 810)"/>
+    <path stroke-width="42" d="M494 640Q362 810 494 980" transform="rotate(4 428 810)"/>
+    <path stroke-width="31" d="M592 640Q460 810 592 980" transform="rotate(-2 526 810)"/>
+    <path stroke-width="22" d="M682 640Q550 810 682 980" transform="rotate(-10 616 810)"/>
+  </g>
+  <circle cx="664" cy="260" r="50" fill="#fff"/>
+</svg>

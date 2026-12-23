@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Spotron Fase0",
+  "productName": "Sintron Fase0",
   "version": "0.0.0",
-  "identifier": "dev.spotron.fase0",
+  "identifier": "dev.sintron.fase0",
   "build": {
     "frontendDist": "./ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Spotron Fase0 - Spike A (Web Playback SDK)",
+        "title": "Sintron Fase0 - Spike A (Web Playback SDK)",
         "width": 960,
         "height": 760
       }

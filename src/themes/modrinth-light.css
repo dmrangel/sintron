@@ -1,0 +1,17 @@
+/* Claro: bloco .light de modrinth/code, packages/assets/styles/variables.css (23/12/2026).
+   Só valores; o arquivo é GPL-3.0. */
+.theme-modrinth-light {
+  --surface-1: #ebebeb;
+  --surface-2: #f5f5f5;
+  --surface-3: #f8f8f8;
+  --surface-4: #ffffff;
+  --surface-5: #dddddd;
+  --color-text-primary: #1a202c;
+  --color-text-default: #2c2e31;
+  --color-text-tertiary: #484d54;
+  --color-brand: #00af5c;                       /* --color-green-600 no tema claro */
+  --color-brand-highlight: rgba(0, 175, 92, 0.25);
+  --color-accent-contrast: #ffffff;
+  --color-red: #cb2245;                         /* --color-red-600 no tema claro */
+  color-scheme: light;
+}

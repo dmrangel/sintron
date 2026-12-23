@@ -5,6 +5,7 @@ mod commands;
 mod config;
 mod dsp;
 mod dsp_commands;
+mod library;
 mod player;
 mod procjob;
 mod spotify;
@@ -27,6 +28,7 @@ impl AppState {
 }
 
 fn main() {
+    config::migrate_from_spotron();
     let state = AppState {
         config: Mutex::new(config::load_config()),
         spotify: spotify::Spotify::new(),
@@ -42,6 +44,7 @@ fn main() {
             let handle = app.handle().clone();
             player::start_server(handle.clone())?;
             dsp::start(handle.clone());
+            player::supervise(handle.clone());
             use tauri::Manager;
             let st = handle.state::<AppState>();
             if st.client_id().is_some() && st.spotify.logged_in() {
@@ -58,12 +61,33 @@ fn main() {
             commands::logout,
             commands::play_uri,
             commands::transfer_here,
+            commands::open_lyrics,
             commands::pause,
             commands::resume,
             commands::next,
             commands::prev,
             commands::seek,
             commands::set_volume,
+            library::lib_profile,
+            library::lib_search,
+            library::lib_playlists,
+            library::lib_liked,
+            library::lib_albums,
+            library::lib_playlist_items,
+            library::lib_album,
+            library::lib_artist,
+            library::lib_artist_albums,
+            library::lib_artist_songs,
+            library::lib_recent,
+            library::lib_top,
+            library::lib_queue,
+            library::lib_are_liked,
+            library::lib_set_liked,
+            library::play_context,
+            library::play_tracks,
+            library::queue_add,
+            library::set_shuffle,
+            library::set_repeat,
             dsp_commands::dsp_get,
             dsp_commands::dsp_set_preset,
             dsp_commands::dsp_set_enabled,
@@ -78,7 +102,7 @@ fn main() {
             dsp_commands::open_volume_mixer,
         ])
         .build(tauri::generate_context!())
-        .expect("erro ao iniciar o Spotron")
+        .expect("erro ao iniciar o Sintron")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;

@@ -1,4 +1,4 @@
-//! Processos filhos presos a um Job Object com KILL_ON_JOB_CLOSE: se o Spotron fechar ou travar,
+//! Processos filhos presos a um Job Object com KILL_ON_JOB_CLOSE: se o Sintron fechar ou travar,
 //! o Windows mata o Edge do player e o CamillaDSP junto (nada fica órfão).
 
 use std::process::{Child, Command};
@@ -17,7 +17,6 @@ pub fn hide_console(cmd: &mut Command) -> &mut Command {
 pub struct Managed {
     pub child: Child,
     #[cfg(windows)]
-    #[allow(dead_code)] // mantido só para o job continuar aberto
     job: JobHandle,
 }
 
@@ -33,8 +32,33 @@ impl Managed {
         })
     }
 
+    /// O processo que abrimos continua vivo? Para o Edge use `pids`: ele pode passar o trabalho para outro.
     pub fn running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Todos os processos vivos do job: o que abrimos e os descendentes dele.
+    #[cfg(windows)]
+    pub fn pids(&self) -> Vec<u32> {
+        use windows_sys::Win32::System::JobObjects::*;
+        const MAX: usize = 256;
+        #[repr(C)]
+        struct List {
+            assigned: u32,
+            listed: u32,
+            ids: [usize; MAX],
+        }
+        let mut l = List { assigned: 0, listed: 0, ids: [0; MAX] };
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.job.0,
+                JobObjectBasicProcessIdList,
+                &mut l as *mut _ as *mut core::ffi::c_void,
+                std::mem::size_of::<List>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 { vec![] } else { l.ids[..(l.listed as usize).min(MAX)].iter().map(|p| *p as u32).collect() }
     }
 }
 

@@ -1,6 +1,7 @@
 import { createApp } from "vue";
 import App from "./App.vue";
+import { initTheme } from "./theme";
 import "./styles.css";
 
-document.documentElement.classList.add("theme-modrinth-dark");
+initTheme();
 createApp(App).mount("#app");

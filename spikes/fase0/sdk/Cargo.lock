@@ -3024,7 +3024,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spotron-fase0-sdk"
+name = "sintron-fase0-sdk"
 version = "0.0.0"
 dependencies = [
  "serde_json",

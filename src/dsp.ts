@@ -1,5 +1,6 @@
 // Tipos e comandos do DSP (espelham src-tauri/src/dsp/preset.rs).
 import { invoke } from "@tauri-apps/api/core";
+import { reactive } from "vue";
 
 export type FilterType = "peaking" | "lowshelf" | "highshelf" | "lowpass" | "highpass" | "notch" | "bandpass" | "allpass";
 
@@ -112,11 +113,30 @@ export interface DspStatus {
   error: string | null;
 }
 
+/** Comum à barra do player e à tela do equalizador. */
+export const dspState = reactive({ enabled: true, running: false });
+
 export const dsp = {
-  get: () => invoke<DspSettings>("dsp_get"),
+  get: async () => {
+    const s = await invoke<DspSettings>("dsp_get");
+    dspState.enabled = s.enabled;
+    return s;
+  },
   setPreset: (preset: Preset) => invoke<void>("dsp_set_preset", { preset }),
-  setEnabled: (enabled: boolean) => invoke<void>("dsp_set_enabled", { enabled }),
-  status: () => invoke<DspStatus>("dsp_status"),
+  setEnabled: async (enabled: boolean) => {
+    await invoke<void>("dsp_set_enabled", { enabled });
+    dspState.enabled = enabled;
+  },
+  status: async () => {
+    try {
+      const s = await invoke<DspStatus>("dsp_status");
+      dspState.running = s.running;
+      return s;
+    } catch (e) {
+      dspState.running = false;
+      throw e;
+    }
+  },
   setVolume: (percent: number) => invoke<void>("dsp_set_volume", { percent }),
   parseAutoeq: (name: string, text: string) => invoke<Correction>("autoeq_parse", { name, text }),
   raceInfo: (params: Ambiophonics) => invoke<RaceInfo>("race_info", { params }),

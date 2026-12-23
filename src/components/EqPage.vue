@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { dsp, FILTER_LABELS, hasGain, type Band, type DspStatus, type FilterType, type Preset } from "../dsp";
+import { dsp, dspState, FILTER_LABELS, hasGain, type Band, type DspStatus, type FilterType, type Preset } from "../dsp";
 import { player } from "../player";
+import EqCurve from "./EqCurve.vue";
 import OtherEffects from "./OtherEffects.vue";
 import SpatialEffects from "./SpatialEffects.vue";
 
-const enabled = ref(true);
+const enabled = computed(() => dspState.enabled);
 const preset = ref<Preset | null>(null);
 const presets = ref<string[]>([]);
 const status = ref<DspStatus | null>(null);
+const selected = ref(-1);
 const error = ref("");
 const info = ref("");
 const autoeqText = ref("");
@@ -18,7 +20,6 @@ const silentSince = ref<number | null>(null);
 
 onMounted(async () => {
   const s = await dsp.get();
-  enabled.value = s.enabled;
   preset.value = s.preset;
   presets.value = await dsp.presetList();
   poll();
@@ -73,9 +74,8 @@ function apply() {
 }
 
 async function toggleEnabled() {
-  enabled.value = !enabled.value;
   try {
-    await dsp.setEnabled(enabled.value);
+    await dsp.setEnabled(!enabled.value);
   } catch (e) {
     error.value = String(e);
   }
@@ -87,6 +87,7 @@ function addBand() {
 }
 function removeBand(i: number) {
   preset.value?.filters.splice(i, 1);
+  selected.value = -1;
   apply();
 }
 function setType(b: Band, t: string) {
@@ -156,7 +157,7 @@ function resetPreset() {
     <section class="flex flex-wrap items-center gap-3 rounded-app-lg bg-app-card p-4">
       <button
         class="rounded-app px-4 py-2 font-semibold"
-        :class="enabled ? 'bg-app-accent text-app-bg' : 'bg-app-card-raised text-app-text'"
+        :class="enabled ? 'bg-app-accent text-app-on-accent' : 'bg-app-card-raised text-app-text'"
         @click="toggleEnabled"
       >
         {{ enabled ? "DSP ligado" : "DSP desligado (bypass)" }}
@@ -197,6 +198,42 @@ function resetPreset() {
       </button>
     </section>
     <p v-if="status?.error" class="text-sm text-app-danger">{{ status.error }}</p>
+
+    <!-- EQ paramétrico -->
+    <section class="rounded-app-lg bg-app-card p-4">
+      <div class="mb-3 flex items-center">
+        <h2 class="font-semibold text-app-text-strong">Equalizador paramétrico</h2>
+        <button class="ml-auto rounded-app bg-app-card-raised px-3 py-1 text-sm text-app-text-strong" @click="addBand">+ Banda</button>
+      </div>
+      <EqCurve v-model:selected="selected" :preset="preset" :dimmed="!enabled" class="mb-4" @apply="apply" />
+      <div v-for="(b, i) in preset.filters" :key="i" :class="selected === i ? 'ring-2 ring-app-accent' : ''" class="mb-2 flex items-center gap-3 rounded-app bg-app-panel px-3 py-2 text-sm" @pointerdown="selected = i">
+        <span class="w-4 text-center font-semibold text-app-text-strong">{{ i + 1 }}</span>
+        <input v-model="b.enabled" type="checkbox" class="accent-[var(--app-accent)]" @change="apply" />
+        <select :value="b.type" class="rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-app-text-strong" @change="setType(b, ($event.target as HTMLSelectElement).value)">
+          <option v-for="(label, t) in FILTER_LABELS" :key="t" :value="t">{{ label }}</option>
+        </select>
+        <label class="flex items-center gap-1">
+          <input v-model.number="b.freq" type="number" min="10" max="22000" class="w-20 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="apply" />
+          Hz
+        </label>
+        <input
+          v-model.number="b.gain_db"
+          type="range"
+          min="-15"
+          max="15"
+          step="0.1"
+          :disabled="!hasGain(b.type)"
+          class="flex-1 disabled:opacity-30"
+          @input="apply"
+        />
+        <span class="w-16 text-right tabular-nums" :class="{ 'opacity-30': !hasGain(b.type) }">{{ b.gain_db.toFixed(1) }} dB</span>
+        <label class="flex items-center gap-1">
+          Q
+          <input v-model.number="b.q" type="number" min="0.1" max="20" step="0.05" class="w-16 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="apply" />
+        </label>
+        <button class="text-app-text-muted hover:text-app-danger" title="Remover banda" @click="removeBand(i)">✕</button>
+      </div>
+    </section>
 
     <!-- Pré-amplificação -->
     <section class="rounded-app-lg bg-app-card p-4">
@@ -241,42 +278,7 @@ function resetPreset() {
           placeholder="Preamp: -6.2 dB&#10;Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.71&#10;..."
           class="rounded-app border border-app-border bg-app-panel p-2 font-mono text-xs text-app-text-strong"
         />
-        <button class="self-start rounded-app bg-app-accent px-4 py-1 font-semibold text-app-bg" @click="importAutoeq">Aplicar correção</button>
-      </div>
-    </section>
-
-    <!-- EQ paramétrico -->
-    <section class="rounded-app-lg bg-app-card p-4">
-      <div class="mb-3 flex items-center">
-        <h2 class="font-semibold text-app-text-strong">Equalizador paramétrico</h2>
-        <button class="ml-auto rounded-app bg-app-card-raised px-3 py-1 text-sm text-app-text-strong" @click="addBand">+ Banda</button>
-      </div>
-      <p v-if="!preset.filters.length" class="text-sm text-app-text-muted">Sem bandas. Clique em "+ Banda".</p>
-      <div v-for="(b, i) in preset.filters" :key="i" class="mb-2 flex items-center gap-3 rounded-app bg-app-panel px-3 py-2 text-sm">
-        <input v-model="b.enabled" type="checkbox" class="accent-[var(--app-accent)]" @change="apply" />
-        <select :value="b.type" class="rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-app-text-strong" @change="setType(b, ($event.target as HTMLSelectElement).value)">
-          <option v-for="(label, t) in FILTER_LABELS" :key="t" :value="t">{{ label }}</option>
-        </select>
-        <label class="flex items-center gap-1">
-          <input v-model.number="b.freq" type="number" min="10" max="22000" class="w-20 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="apply" />
-          Hz
-        </label>
-        <input
-          v-model.number="b.gain_db"
-          type="range"
-          min="-15"
-          max="15"
-          step="0.1"
-          :disabled="!hasGain(b.type)"
-          class="flex-1 accent-[var(--app-accent)] disabled:opacity-30"
-          @input="apply"
-        />
-        <span class="w-16 text-right tabular-nums" :class="{ 'opacity-30': !hasGain(b.type) }">{{ b.gain_db.toFixed(1) }} dB</span>
-        <label class="flex items-center gap-1">
-          Q
-          <input v-model.number="b.q" type="number" min="0.1" max="20" step="0.05" class="w-16 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="apply" />
-        </label>
-        <button class="text-app-text-muted hover:text-app-danger" title="Remover banda" @click="removeBand(i)">✕</button>
+        <button class="self-start rounded-app bg-app-accent px-4 py-1 font-semibold text-app-on-accent" @click="importAutoeq">Aplicar correção</button>
       </div>
     </section>
 

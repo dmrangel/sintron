@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Spotron Fase0 - Spike A</title>
+<title>Sintron Fase0 - Spike A</title>
 <style>
   /* Spike descartável: só variáveis, sem cores fixas espalhadas. */
   :root { --app-bg: #16181c; --app-card: #26292f; --app-text: #b0bac5; --app-text-strong: #fff;
@@ -55,7 +55,7 @@ const invoke = window.__TAURI__
       }
     };
 const $ = (id) => document.getElementById(id);
-const DEVICE_NAME = "Spotron Fase0";
+const DEVICE_NAME = "Sintron Fase0";
 
 let player = null, deviceId = null, lastState = null, playingSecs = 0, errorCount = 0, lastTrack = null;
 
@@ -188,7 +188,7 @@ $("start").onclick = () => {
 };
 
 // Fora do Tauri (Chrome --app aberto pelo player.py com --autoplay-policy=no-user-gesture-required)
-// o player sobe sozinho: o dispositivo "Spotron Fase0" fica disponível no celular sem clicar em nada.
+// o player sobe sozinho: o dispositivo "Sintron Fase0" fica disponível no celular sem clicar em nada.
 if (!window.__TAURI__) {
   $("start").disabled = true;
   loadSdk();

@@ -1,1 +1,55 @@
-# spotron
+<img src="src-tauri/icons/icon.svg" width="96" alt="">
+
+# Sintron
+
+Player de Spotify para Windows com equalizador próprio, feito para uso pessoal. Toca sem o aplicativo oficial e
+passa o som por um processador de áudio (CamillaDSP) antes de chegar aos fones.
+
+**Não é um produto do Spotify**, nem tem ligação com a empresa. Exige conta Premium.
+
+## O que faz
+
+- **Navegação:** busca, curtidas, playlists, álbuns, artistas e fila.
+- **Equalizador paramétrico** com curva arrastável, correção de fone (arquivos do AutoEq), presets e limiter.
+- **Efeitos:** crossfeed para fones, Ambiophonic R.A.C.E. para caixas, loudness, balanço, mono, atraso e fase.
+- **Dispositivo Connect:** aparece como "Sintron" no celular.
+- **Temas** escuro, OLED e claro.
+
+Atalhos: Espaço toca/pausa, Ctrl+K busca, Alt+← volta.
+
+## Como funciona
+
+```
+Sintron (Tauri + Vue) ── controla ──► Edge invisível (Spotify Web Playback SDK)
+                                           │ som
+                                           ▼
+                        VB-CABLE ──► CamillaDSP ──► fones ou caixas
+```
+
+O áudio do Spotify é protegido e não chega ao código do app, por isso o cabo virtual no meio.
+
+## Para rodar
+
+1. Windows 10/11 com Microsoft Edge e o [VB-CABLE](https://vb-audio.com/Cable/) instalado, com "CABLE Input" e
+   "CABLE Output" em 48000 Hz.
+2. Um app no [painel de desenvolvedor do Spotify](https://developer.spotify.com/dashboard), com Web API, Web Playback
+   SDK e o redirect URI `http://127.0.0.1:8888/callback`. O Sintron pede o Client ID na primeira abertura.
+3. O executável do [CamillaDSP 4.1.3](https://github.com/HEnquist/camilladsp/releases/tag/v4.1.3) em
+   `src-tauri/binaries/camilladsp-x86_64-pc-windows-msvc.exe`.
+4. Rust (MSVC) e Node.js. Depois:
+
+   ```
+   npm install
+   npm run tauri build -- --no-bundle
+   ```
+
+   O programa sai em `src-tauri/target/release/sintron.exe`.
+5. Na primeira vez, com uma música tocando, mande a saída do **Microsoft Edge** para "CABLE Input" no Mixer de volume
+   do Windows. O app avisa quando isso falta.
+
+## Limites
+
+- Qualidade: AAC 256 kbps, o máximo do Web Playback SDK. Sem download nem gravação.
+- O login vence a cada 6 meses (regra do Spotify).
+
+Decisões, medições e pendências ficam no [PLANO.md](PLANO.md).
