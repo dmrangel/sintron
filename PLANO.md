@@ -431,7 +431,7 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 - [x] Modo sem Premium com o Spotify tocando pelo cabo: volume e equalizador confirmados pelo usuário em 23/12/2026.
 - [x] RAM no modo sem Premium, tocando, com os efeitos no caminho: **167 MB privados** = interface 150 + `sintron.exe` 11 + CamillaDSP 5 + conhost 1, sem contar o aplicativo do Spotify. Medida 80 s após abrir.
 - [x] Volume dos efeitos espaciais (queixa do amigo do usuário em 23/12/2026): o R.A.C.E. tocava 10,1 dB mais baixo que a música original (o do Vértice, 1 dB) e os ambientes, até 4 dB. O R.A.C.E. saiu dos FIR do CamillaDSP e roda ao vivo em `fx::Race`, com ganho que iguala o volume; os picos ficam com o limiter com antecipação, que agora mede o som já com equalizador e volume (`fx/limit.rs`, `Meter`) e guarda folga para as batidas seguintes.
-- [ ] Os mesmos ajustes com áudio de verdade (`som_de_verdade`, `efeito_ao_vivo`, com o Sintron fechado) e ouvidos pelo usuário.
+- [x] Os mesmos ajustes com áudio de verdade (`som_de_verdade`, `efeito_ao_vivo`): sem falhas em 23/12/2026. Falta a escuta do usuário e do amigo.
 - [ ] RAM no modo Premium com os efeitos ligados.
 - [ ] Escuta de cada efeito pelo usuário.
 
