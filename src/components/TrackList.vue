@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { attempt, checkLikes, go, isLiked, lib, markLiked, sameSong, songOf, type Item } from "../library";
 import { currentSong, fmtTime, player } from "../player";
 import { setSource } from "../queue";
@@ -18,7 +18,7 @@ const props = defineProps<{
   /** Mostra a alça de arrastar. */
   movable?: boolean;
 }>();
-const emit = defineEmits<{ move: [from: number, to: number]; drop: [] }>();
+const emit = defineEmits<{ grab: []; move: [from: number, to: number]; drop: [] }>();
 
 // Só as faixas novas de cada página; descurtir aqui mantém a linha na tela, para poder desfazer.
 const seen = new Set<string>();
@@ -43,38 +43,71 @@ function play(i: number) {
     setSource(all.filter((x) => x.playable).map((x) => x.uri));
   });
 }
-// Arrastar pela alça. Eventos na janela: a linha é recriada ao mudar de lugar e perderia a captura.
+// Chave estável (a mesma música pode repetir): ao mover, a linha muda de lugar em vez de ser recriada.
+const keys = computed(() => {
+  const count = new Map<string, number>();
+  return props.items.map((t) => {
+    const n = count.get(t.uri) ?? 0;
+    count.set(t.uri, n + 1);
+    return `${t.uri}#${n}`;
+  });
+});
+
+// Arrastar pela alça. A linha segurada segue o mouse (só transform, que não refaz o layout) e as outras
+// deslizam para abrir espaço. Eventos na janela, para continuar valendo com o mouse fora da lista.
 const list = ref<HTMLElement>();
 const dragging = ref<number | null>(null);
+const lift = ref(0);
+let grabbedAt = 0;
+const geometry = () => {
+  const r = list.value!.getBoundingClientRect();
+  return { top: r.top, row: r.height / props.items.length };
+};
+const slide = (el: Element | undefined, fromY: number) => {
+  if (!el?.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate([{ transform: `translateY(${fromY}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+};
 function grab(i: number, e: PointerEvent) {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || !list.value) return;
   e.preventDefault();
+  const { top, row } = geometry();
+  // Pega a linha onde ela está na tela: ela pode ainda estar deslizando.
+  grabbedAt = Math.min(row, Math.max(0, e.clientY - top - i * row));
+  lift.value = 0;
   dragging.value = i;
+  emit("grab");
   window.addEventListener("pointermove", drag);
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);
 }
-function drag(e: PointerEvent) {
+async function drag(e: PointerEvent) {
   const from = dragging.value;
   if (from === null || !list.value) return;
-  const rows = [...list.value.children].map((c) => c.getBoundingClientRect());
-  let to = rows.findIndex((r) => e.clientY < r.bottom);
-  if (to < 0) to = rows.length - 1;
-  if (to !== from) {
-    emit("move", from, to);
-    dragging.value = to;
-  }
+  const { top, row } = geometry();
+  const last = props.items.length - 1;
+  // O lugar é o do centro da linha segurada, não o da ponta do mouse.
+  const y = Math.min(last * row, Math.max(0, e.clientY - top - grabbedAt));
+  const to = Math.round(y / row);
+  lift.value = y - to * row;
   // Perto da borda, a lista rola junto.
   const box = list.value.closest("main");
   const r = box?.getBoundingClientRect();
   if (box && r) box.scrollTop += e.clientY < r.top + 40 ? -12 : e.clientY > r.bottom - 40 ? 12 : 0;
+  if (to === from) return;
+  dragging.value = to;
+  emit("move", from, to);
+  await nextTick();
+  const step = to > from ? 1 : -1;
+  for (let k = from; k !== to; k += step) slide(list.value?.children[k], step * row);
 }
 function release() {
   window.removeEventListener("pointermove", drag);
   window.removeEventListener("pointerup", release);
   window.removeEventListener("pointercancel", release);
-  if (dragging.value !== null) emit("drop");
+  if (dragging.value === null) return;
+  slide(list.value?.children[dragging.value], lift.value);
   dragging.value = null;
+  emit("drop");
 }
 onUnmounted(release);
 function moveBy(i: number, step: number) {
@@ -96,12 +129,13 @@ function isCurrent(t: Item) {
 </script>
 
 <template>
-  <ul ref="list" :class="{ 'select-none': dragging !== null }">
+  <ul ref="list" :class="{ 'cursor-grabbing select-none': dragging !== null }">
     <li
       v-for="(t, i) in items"
-      :key="i + t.uri"
-      class="track group flex items-center gap-3 rounded-app-sm px-2 py-1.5 hover:bg-app-card"
-      :class="{ 'opacity-40': !t.playable, 'bg-app-card-raised': dragging === i }"
+      :key="keys[i]"
+      class="group flex items-center gap-3 rounded-app-sm px-2 py-1.5 hover:bg-app-card"
+      :class="{ 'opacity-40': !t.playable, 'content-auto': !movable, 'held relative z-10 bg-app-card-raised shadow-lg ring-2 ring-app-accent': dragging === i }"
+      :style="dragging === i ? { transform: `translateY(${lift}px) scale(1.01)` } : undefined"
       @dblclick="play(i)"
     >
       <button
@@ -167,8 +201,9 @@ function isCurrent(t: Item) {
 </template>
 
 <style scoped>
-/* Listas longas (curtidas): o navegador só desenha as linhas visíveis. */
-.track {
+/* Listas longas (curtidas): o navegador só desenha as linhas visíveis. Na fila não: cortaria a sombra da
+   linha segurada, e a altura estimada das de fora da tela atrapalharia a conta da posição. */
+.content-auto {
   content-visibility: auto;
   contain-intrinsic-size: auto 52px;
 }

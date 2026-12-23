@@ -6,13 +6,16 @@ import { player } from "../player";
 import { applyOrder } from "../queue";
 
 const s = reactive({ current: null as Item | null, next: [] as Item[], loading: true, error: "" });
+// Enquanto o usuário segura ou acabou de mover uma música, a resposta do Spotify não pode trocar a lista.
+let held = false;
 let edited = false;
+let version = 0;
 async function load() {
-  if (edited) return;
+  if (edited || held) return;
   try {
     const q = await lib.queue();
     // O usuário pode ter começado a mover enquanto a resposta vinha.
-    if (!edited) Object.assign(s, q, { error: "" });
+    if (!edited && !held) Object.assign(s, q, { error: "" });
   } catch (e) {
     s.error = String(e);
   } finally {
@@ -30,8 +33,13 @@ watch(() => player.state?.track?.uri, loadSoon);
 
 const movable = computed(() => !!player.state?.active && !!player.state.track && s.next.length > 1);
 let applyTimer = 0;
+function grab() {
+  held = true;
+  clearTimeout(applyTimer);
+}
 function move(from: number, to: number) {
   edited = true;
+  version++;
   clearTimeout(applyTimer);
   const next = [...s.next];
   next.splice(to, 0, ...next.splice(from, 1));
@@ -39,13 +47,17 @@ function move(from: number, to: number) {
 }
 // Espera um pouco para juntar vários movimentos: cada envio dá um corte curto no som.
 function drop() {
-  if (!edited) return;
+  held = false;
+  if (!edited) return loadSoon();
   clearTimeout(applyTimer);
   applyTimer = window.setTimeout(apply, 1000);
 }
 async function apply() {
   clearTimeout(applyTimer);
+  const mine = version;
   await attempt(() => applyOrder(s.next), "Fila atualizada");
+  // Se moveu outra durante o envio, essa ainda vai ser enviada.
+  if (mine !== version) return;
   edited = false;
   loadSoon();
 }
@@ -68,7 +80,7 @@ onUnmounted(() => {
       <TrackList :items="[s.current]" />
     </template>
     <h2 class="mt-6 mb-2 font-semibold text-app-text-muted">A seguir</h2>
-    <TrackList :items="s.next" :movable="movable" @move="move" @drop="drop" />
+    <TrackList :items="s.next" :movable="movable" @grab="grab" @move="move" @drop="drop" />
     <p v-if="!s.next.length" class="text-sm text-app-text-muted">A fila está vazia.</p>
   </template>
 </template>

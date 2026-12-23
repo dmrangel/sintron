@@ -1,5 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, expect, test, vi } from "vitest";
+import { nextTick } from "vue";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -72,17 +73,23 @@ test("arrastar pela alça move a linha e a troca de faixa no meio não desfaz", 
   const w = mount(QueuePage, { attachTo: document.body });
   await flushPromises();
   const names = () => w.findAll("ul")[1].findAll(".truncate.font-medium").map((e) => e.text());
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    const i = [...(this.parentElement?.children ?? [])].indexOf(this);
-    return { top: i * 50, bottom: i * 50 + 50 } as DOMRect;
-  });
-  await w.get("[aria-label='Mover Faixa 2']").trigger("pointerdown", { button: 0 });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 150, height: 150 } as DOMRect);
+  const held = () => w.findAll("li").filter((l) => l.classes("held"));
+  const row = w.findAll("ul")[1].findAll("li")[0].element;
+  await w.get("[aria-label='Mover Faixa 2']").trigger("pointerdown", { button: 0, clientY: 25 });
   window.dispatchEvent(new MouseEvent("pointermove", { clientY: 120 }));
+  await nextTick();
+  // A linha segurada fica destacada, segue o mouse (95 px) e é a mesma linha, não uma recriada.
+  expect(held().map((l) => l.text())).toEqual([expect.stringContaining("Faixa 2")]);
+  expect(held()[0].element).toBe(row);
+  expect(held()[0].attributes("style")).toContain("translateY(-5px)");
   player.state = { ...player.state!, track: { ...player.state!.track!, uri: uri(3) } };
   await vi.advanceTimersByTimeAsync(3000);
   expect(names()).toEqual(["Faixa 3", "Faixa 4", "Faixa 2"]);
   expect(sent("play_tracks").length).toBe(0);
   window.dispatchEvent(new MouseEvent("pointerup"));
+  await nextTick();
+  expect(held().length).toBe(0);
   await vi.advanceTimersByTimeAsync(1000);
   expect(sent("play_tracks")[0].uris).toEqual([3, 4, 2].map(uri));
   vi.restoreAllMocks();
@@ -110,4 +117,35 @@ test("salvar aparece só em playlist de outra pessoa (remover a própria seria a
   expect(save.length).toBe(1);
   await save[0].trigger("click");
   expect(sent("lib_set_liked")).toEqual([{ uris: ["spotify:playlist:outra"], liked: true }]);
+});
+
+// 23/12/2026: medido na prévia, a linha aparecia no lugar 1 e a lista a considerava no lugar 0.
+test("o lugar é o do centro da linha segurada, mesmo pega pela beirada", async () => {
+  const w = mount(QueuePage, { attachTo: document.body });
+  await flushPromises();
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 150, height: 150 } as DOMRect);
+  const order = () => w.findAll("ul")[1].findAll("li").map((l) => l.text().match(/Faixa \d/)![0].slice(-1)).join("");
+  // Pega a 3ª linha pelo topo (y=101) e sobe 60 px: a linha está em 40, mais perto do lugar 1 (50) que do 0.
+  await w.get("[aria-label='Mover Faixa 4']").trigger("pointerdown", { button: 0, clientY: 101 });
+  window.dispatchEvent(new MouseEvent("pointermove", { clientY: 41 }));
+  await nextTick();
+  expect(order()).toBe("243");
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  vi.restoreAllMocks();
+  w.unmount();
+});
+
+test("segurar sem mover não deixa a fila recarregar nem enviar no meio do gesto", async () => {
+  const w = mount(QueuePage, { attachTo: document.body });
+  await flushPromises();
+  await w.get("[aria-label='Mover Faixa 4']").trigger("keydown", { key: "ArrowUp" });
+  await w.get("[aria-label='Mover Faixa 3']").trigger("pointerdown", { button: 0, clientY: 0 });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect([sent("play_tracks").length, sent("lib_queue").length]).toEqual([0, 1]);
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sent("play_tracks").map((a) => a.uris)).toEqual([[1, 2, 4, 3].map(uri)]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(sent("lib_queue").length).toBe(2);
+  w.unmount();
 });
