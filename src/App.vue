@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import logo from "../src-tauri/icons/icon.svg";
 import EqPage from "./components/EqPage.vue";
 import Icon from "./components/Icon.vue";
 import PlayerBar from "./components/PlayerBar.vue";
@@ -96,7 +97,7 @@ async function logout() {
       <div class="flex min-h-0 flex-1">
         <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
           <div class="mb-3 flex items-center justify-between px-2">
-            <span class="text-lg font-bold text-app-text-strong">Spotron</span>
+            <span class="flex items-center gap-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Spotron</span>
             <button class="rounded-app-sm p-1 hover:bg-app-card disabled:opacity-30" title="Voltar (Alt+←)" aria-label="Voltar" :disabled="nav.stack.length < 2" @click="back">
               <Icon name="back" />
             </button>

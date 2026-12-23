@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Ícone do Spotron: "S" em forma de onda com o ponto arrastável da curva de EQ. Desenho próprio.
+       Gerar o icon.ico: npx tauri icon src-tauri/icons/icon.svg -o <pasta> e copiar só o .ico. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f333d"/><stop offset="1" stop-color="#121317"/></linearGradient>
+    <linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1bd96a"/><stop offset="1" stop-color="#3fd8ff"/></linearGradient>
+  </defs>
+  <rect x="16" y="16" width="992" height="992" rx="228" fill="url(#bg)"/>
+  <g transform="translate(512 512) scale(1.2) translate(-516 -508)">
+    <path d="M720 318 C660 236 330 222 318 392 C308 540 716 484 706 634 C694 804 364 788 304 706" fill="none" stroke="url(#g)" stroke-width="120" stroke-linecap="round"/>
+    <circle cx="720" cy="318" r="94" fill="#fff"/>
+  </g>
+</svg>
