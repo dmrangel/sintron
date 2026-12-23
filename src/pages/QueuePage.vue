@@ -10,12 +10,23 @@ const s = reactive({ current: null as Item | null, next: [] as Item[], loading: 
 let held = false;
 let edited = false;
 let version = 0;
+// A ordem que o Spotify já tem: se a fila voltou a ela, não há o que enviar (cada envio dá um corte no som).
+let base: Item[] = [];
+let sending = false;
+const unchanged = () => !sending && base.length === s.next.length && base.every((i, n) => i.uri === s.next[n].uri);
+/** Uma atualização ficou para depois do gesto. */
+let missed = false;
 async function load() {
-  if (edited || held) return;
+  missed = edited || held;
+  if (missed) return;
   try {
     const q = await lib.queue();
     // O usuário pode ter começado a mover enquanto a resposta vinha.
-    if (!edited && !held) Object.assign(s, q, { error: "" });
+    missed = edited || held;
+    if (!missed) {
+      Object.assign(s, q, { error: "" });
+      base = q.next;
+    }
   } catch (e) {
     s.error = String(e);
   } finally {
@@ -48,21 +59,28 @@ function move(from: number, to: number) {
 // Espera um pouco para juntar vários movimentos: cada envio dá um corte curto no som.
 function drop() {
   held = false;
-  if (!edited) return loadSoon();
   clearTimeout(applyTimer);
+  if (unchanged()) {
+    edited = false;
+    if (missed) loadSoon();
+    return;
+  }
   applyTimer = window.setTimeout(apply, 1000);
 }
 async function apply() {
   clearTimeout(applyTimer);
   const mine = version;
-  await attempt(() => applyOrder(s.next), "Fila atualizada");
+  const next = s.next;
+  sending = true;
+  if (await attempt(() => applyOrder(next), "Fila atualizada")) base = next;
+  sending = false;
   // Se moveu outra durante o envio, essa ainda vai ser enviada.
   if (mine !== version) return;
   edited = false;
   loadSoon();
 }
 onUnmounted(() => {
-  if (edited) apply();
+  if (edited && !unchanged()) apply();
   clearTimeout(timer);
 });
 </script>
