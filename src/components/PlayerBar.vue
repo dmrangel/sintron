@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { dsp } from "../dsp";
+import { forget, lib } from "../library";
 import { api, fmtTime, player } from "../player";
+import Icon from "./Icon.vue";
 
 const emit = defineEmits<{ error: [msg: string] }>();
 
@@ -45,6 +47,35 @@ async function sendVolume() {
 }
 const dragging = ref<number | null>(null);
 
+// Curtida da faixa atual (uma consulta por faixa). null = não sabemos (sem permissão ou erro).
+const liked = ref<boolean | null>(null);
+watch(
+  () => st.value?.track?.uri,
+  async (uri) => {
+    liked.value = null;
+    if (!uri?.startsWith("spotify:track:")) return;
+    try {
+      const v = await lib.isLiked(uri);
+      if (uri === st.value?.track?.uri) liked.value = v;
+    } catch {
+      /* sem o coração, o resto do player segue normal */
+    }
+  },
+  { immediate: true },
+);
+function toggleLike() {
+  const uri = st.value?.track?.uri;
+  if (!uri || liked.value === null) return;
+  const v = !liked.value;
+  run(async () => {
+    await lib.setLiked(uri, v);
+    if (uri === st.value?.track?.uri) liked.value = v;
+    forget("liked");
+  });
+}
+const REPEAT = ["off", "context", "track"] as const;
+const nextRepeat = () => lib.setRepeat(REPEAT[((st.value?.repeat ?? 0) + 1) % 3]);
+
 async function run(fn: () => Promise<unknown>) {
   try {
     await fn();
@@ -73,30 +104,43 @@ function onSeekChange() {
         <div class="truncate font-semibold text-app-text-strong">{{ st?.track?.name ?? "Nada tocando" }}</div>
         <div class="truncate text-sm text-app-text-muted">{{ st?.track?.artists ?? "" }}</div>
       </div>
+      <button
+        v-if="liked !== null"
+        class="ml-1 hover:text-app-accent"
+        :class="liked ? 'text-app-accent' : 'text-app-text-muted'"
+        :aria-label="liked ? 'Remover das curtidas' : 'Curtir'"
+        :aria-pressed="liked"
+        @click="toggleLike"
+      >
+        <Icon name="heart" :filled="liked" />
+      </button>
     </div>
 
     <!-- Controles e progresso -->
     <div class="flex flex-1 flex-col items-center gap-1">
       <div class="flex items-center gap-4">
-        <button class="text-app-text hover:text-app-text-strong" title="Anterior" @click="run(api.prev)">
-          <svg viewBox="0 0 24 24" class="h-5 w-5 fill-current"><path d="M6 5h2v14H6zM20 5v14L9 12z" /></svg>
+        <button :class="st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
+          <Icon name="shuffle" />
         </button>
+        <button class="hover:text-app-text-strong" title="Anterior" aria-label="Anterior" @click="run(api.prev)"><Icon name="prev" /></button>
         <button
           class="flex h-10 w-10 items-center justify-center rounded-full bg-app-text-strong text-app-bg hover:scale-105"
           :title="st?.paused === false ? 'Pausar' : 'Tocar'"
+          :aria-label="st?.paused === false ? 'Pausar' : 'Tocar'"
           @click="run(st?.paused === false ? api.pause : api.resume)"
         >
-          <svg v-if="st?.paused === false" viewBox="0 0 24 24" class="h-5 w-5 fill-current"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
-          <svg v-else viewBox="0 0 24 24" class="h-5 w-5 fill-current"><path d="M7 5v14l12-7z" /></svg>
+          <Icon :name="st?.paused === false ? 'pause' : 'play'" />
         </button>
-        <button class="text-app-text hover:text-app-text-strong" title="Próxima" @click="run(api.next)">
-          <svg viewBox="0 0 24 24" class="h-5 w-5 fill-current"><path d="M16 5h2v14h-2zM4 5v14l11-7z" /></svg>
+        <button class="hover:text-app-text-strong" title="Próxima" aria-label="Próxima" @click="run(api.next)"><Icon name="next" /></button>
+        <button class="relative" :class="st?.repeat ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" :title="['Repetir', 'Repetindo a lista', 'Repetindo a faixa'][st?.repeat ?? 0]" aria-label="Repetir" @click="run(nextRepeat)">
+          <Icon name="repeat" /><span v-if="st?.repeat === 2" class="absolute -top-1 -right-1.5 text-[10px] font-bold">1</span>
         </button>
       </div>
       <div class="flex w-full max-w-xl items-center gap-2 text-xs text-app-text-muted">
         <span class="w-10 text-right">{{ fmtTime(dragging ?? position) }}</span>
         <input
           type="range"
+          aria-label="Posição na faixa"
           min="0"
           :max="st?.duration || 1"
           :value="dragging ?? position"
@@ -111,10 +155,11 @@ function onSeekChange() {
 
     <!-- Volume -->
     <div class="flex w-48 items-center gap-2 text-app-text-muted">
-      <svg viewBox="0 0 24 24" class="h-5 w-5 fill-current"><path d="M4 9v6h4l5 4V5L8 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z" /></svg>
+      <Icon name="volume" />
       <input
         v-model.number="volume"
         type="range"
+        aria-label="Volume"
         min="0"
         max="100"
         class="flex-1 accent-[var(--app-accent)]"

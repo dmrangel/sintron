@@ -1,62 +1,89 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import EqPage from "./components/EqPage.vue";
+import Icon from "./components/Icon.vue";
 import PlayerBar from "./components/PlayerBar.vue";
 import SetupCard from "./components/SetupCard.vue";
+import { attempt, back, forget, go, nav, notify, routeKey, toast, type Route } from "./library";
+import ArtistPage from "./pages/ArtistPage.vue";
+import CollectionPage from "./pages/CollectionPage.vue";
+import GridPage from "./pages/GridPage.vue";
+import HomePage from "./pages/HomePage.vue";
+import QueuePage from "./pages/QueuePage.vue";
+import SearchPage from "./pages/SearchPage.vue";
+import SettingsPage from "./pages/SettingsPage.vue";
 import { api, player, startListening, type Status } from "./player";
 
 const status = ref<Status | null>(null);
-const uri = ref("");
-const message = ref("");
-const error = ref("");
-const showLog = ref(false);
-const page = ref<"play" | "eq">("play");
-const pages = [
-  { id: "play", label: "Tocar" },
-  { id: "eq", label: "Equalizador" },
-] as const;
+const relogging = ref(false);
+const route = computed<Route>(() => nav.stack[nav.stack.length - 1]);
+const LINKS: { r: Route; icon: string; label: string }[] = [
+  { r: { name: "home" }, icon: "home", label: "Início" },
+  { r: { name: "search" }, icon: "search", label: "Buscar" },
+  { r: { name: "liked" }, icon: "heart", label: "Curtidas" },
+  { r: { name: "playlists" }, icon: "list", label: "Playlists" },
+  { r: { name: "albums" }, icon: "disc", label: "Álbuns" },
+  { r: { name: "queue" }, icon: "queue", label: "Fila" },
+];
+const TOOLS: typeof LINKS = [
+  { r: { name: "eq" }, icon: "eq", label: "Equalizador" },
+  { r: { name: "settings" }, icon: "gear", label: "Configurações" },
+];
 
 async function refresh() {
   status.value = await api.status();
 }
 
+function onKey(e: KeyboardEvent) {
+  const typing = /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test((e.target as HTMLElement).tagName);
+  if (e.ctrlKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    go({ name: "search" });
+  } else if (e.altKey && e.key === "ArrowLeft") {
+    e.preventDefault();
+    back();
+  } else if (e.code === "Space" && !typing && player.state?.track) {
+    e.preventDefault();
+    attempt(player.state.paused ? api.resume : api.pause);
+  }
+}
+// Botão "voltar" do mouse.
+const onMouse = (e: MouseEvent) => e.button === 3 && back();
+
 onMounted(async () => {
   startListening();
+  window.addEventListener("keydown", onKey);
+  window.addEventListener("mouseup", onMouse);
   await refresh();
 });
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("mouseup", onMouse);
+});
 
-const ready = computed(() => !!player.state?.ready || !!status.value?.device_ready);
+const ready = computed(() => player.state?.ready ?? !!status.value?.device_ready);
 const loggedIn = computed(() => !!status.value?.client_id && !!status.value?.logged_in);
 
-function showError(msg: string) {
-  error.value = msg;
-  message.value = "";
-}
+// Sessão vencida (6 meses): o backend já descartou o login; volta para a tela de entrada.
+watch(toast, (t) => t?.error && t.text.includes("sessão") && refresh());
 
-async function playUri() {
-  error.value = "";
-  try {
-    const played = await api.playUri(uri.value);
-    message.value = `Tocando ${played}`;
-    uri.value = "";
-  } catch (e) {
-    showError(String(e));
+async function relogin() {
+  relogging.value = true;
+  if (await attempt(api.login, "Permissões atualizadas")) {
+    forget();
+    nav.stack = [{ name: "home" }];
+    version.value++;
   }
+  relogging.value = false;
+  await refresh();
 }
-
-async function transfer() {
-  error.value = "";
-  try {
-    await api.transferHere();
-    message.value = "Reprodução trazida para o Spotron";
-  } catch (e) {
-    showError(String(e));
-  }
-}
+const version = ref(0);
 
 async function logout() {
   await api.logout();
   player.state = null;
+  forget();
+  nav.stack = [{ name: "home" }];
   await refresh();
 }
 </script>
@@ -67,80 +94,66 @@ async function logout() {
 
     <template v-else>
       <div class="flex min-h-0 flex-1">
-        <!-- Barra lateral -->
-        <aside class="flex w-56 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
-          <div class="mb-4 px-2 text-lg font-bold text-app-text-strong">Spotron</div>
-          <button
-            v-for="p in pages"
-            :key="p.id"
-            class="rounded-app px-3 py-2 text-left font-semibold"
-            :class="page === p.id ? 'bg-app-accent-soft text-app-accent' : 'text-app-text hover:bg-app-card'"
-            @click="page = p.id"
-          >
-            {{ p.label }}
-          </button>
+        <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
+          <div class="mb-3 flex items-center justify-between px-2">
+            <span class="text-lg font-bold text-app-text-strong">Spotron</span>
+            <button class="rounded-app-sm p-1 hover:bg-app-card disabled:opacity-30" title="Voltar (Alt+←)" aria-label="Voltar" :disabled="nav.stack.length < 2" @click="back">
+              <Icon name="back" />
+            </button>
+          </div>
+          <template v-for="(group, g) in [LINKS, TOOLS]" :key="g">
+            <hr v-if="g" class="my-2 border-app-border" />
+            <button
+              v-for="l in group"
+              :key="l.label"
+              class="flex items-center gap-3 rounded-app px-3 py-2 text-left font-medium"
+              :class="route.name === l.r.name ? 'bg-app-accent-soft text-app-accent' : 'text-app-text hover:bg-app-card'"
+              @click="go(l.r)"
+            >
+              <Icon :name="l.icon" /> {{ l.label }}
+            </button>
+          </template>
           <div class="mt-auto flex items-center gap-2 px-2 text-xs text-app-text-muted">
             <span class="h-2 w-2 rounded-full" :class="ready ? 'bg-app-accent' : 'bg-app-danger'" />
-            {{ ready ? "Player conectado" : "Conectando o player..." }}
+            {{ ready ? "Player conectado" : "Conectando o player…" }}
           </div>
-          <button class="px-2 text-left text-xs text-app-text-muted hover:text-app-text" @click="logout">Sair da conta</button>
+          <button
+            v-if="ready && !player.state?.active"
+            class="mt-1 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised"
+            @click="attempt(api.transferHere, 'Reprodução trazida para o Spotron')"
+          >
+            Trazer a reprodução para cá
+          </button>
         </aside>
 
-        <!-- Conteúdo -->
-        <main class="flex-1 overflow-y-auto p-6">
-          <EqPage v-if="page === 'eq'" />
-          <template v-else>
-          <section class="mb-4 rounded-app-lg bg-app-card p-5">
-            <h2 class="mb-3 font-semibold text-app-text-strong">Tocar um link do Spotify</h2>
-            <div class="flex gap-2">
-              <input
-                v-model="uri"
-                placeholder="https://open.spotify.com/track/...  ou  spotify:album:..."
-                class="flex-1 rounded-app border border-app-border bg-app-panel px-3 py-2 text-app-text-strong outline-none focus:border-app-accent"
-                @keydown.enter="playUri"
-              />
-              <button
-                class="rounded-app bg-app-accent px-4 py-2 font-semibold text-app-bg disabled:opacity-50"
-                :disabled="!ready || !uri.trim()"
-                @click="playUri"
-              >
-                Tocar
-              </button>
-            </div>
-            <p class="mt-2 text-xs text-app-text-muted">Faixas, álbuns, playlists, artistas e podcasts.</p>
-          </section>
-
-          <section class="mb-4 rounded-app-lg bg-app-card p-5">
-            <h2 class="mb-1 font-semibold text-app-text-strong">Dispositivo "Spotron"</h2>
-            <p class="mb-3 text-sm">
-              O Spotron também aparece no celular e no app oficial como dispositivo. Para trazer o que está tocando em
-              outro lugar:
-            </p>
-            <button
-              class="rounded-app bg-app-card-raised px-4 py-2 font-semibold text-app-text-strong disabled:opacity-50"
-              :disabled="!ready"
-              @click="transfer"
-            >
-              Trazer a reprodução para cá
+        <main class="flex-1 overflow-y-auto p-6" :key="routeKey(route) + version">
+          <div v-if="status.needs_relogin" class="mb-4 flex items-center gap-3 rounded-app bg-app-accent-soft p-3 text-sm text-app-text-strong">
+            <span class="flex-1">Entre de novo no Spotify para liberar curtir músicas, tocadas recentemente e mais ouvidas.</span>
+            <button class="rounded-app bg-app-accent px-3 py-1 font-semibold text-app-on-accent disabled:opacity-50" :disabled="relogging" @click="relogin">
+              {{ relogging ? "Aguardando o navegador…" : "Entrar de novo" }}
             </button>
-          </section>
-
-          <p v-if="message" class="text-sm text-app-accent">{{ message }}</p>
-          <p v-if="error" class="text-sm text-app-danger">{{ error }}</p>
-          <p v-if="player.state?.error" class="text-sm text-app-danger">Player: {{ player.state.error }}</p>
-
-          <button class="mt-6 text-xs text-app-text-muted hover:text-app-text" @click="showLog = !showLog">
-            {{ showLog ? "Esconder" : "Mostrar" }} log do player
-          </button>
-          <pre
-            v-if="showLog"
-            class="mt-2 max-h-48 overflow-y-auto rounded-app bg-app-panel p-3 text-xs text-app-text-muted"
-          >{{ player.logs.join("\n") }}</pre>
-          </template>
+          </div>
+          <HomePage v-if="route.name === 'home'" />
+          <SearchPage v-else-if="route.name === 'search'" />
+          <CollectionPage v-else-if="route.name === 'liked' || route.name === 'playlist' || route.name === 'album'" :route="route" />
+          <GridPage v-else-if="route.name === 'playlists' || route.name === 'albums'" :kind="route.name" />
+          <ArtistPage v-else-if="route.name === 'artist'" :id="route.id" />
+          <QueuePage v-else-if="route.name === 'queue'" />
+          <EqPage v-else-if="route.name === 'eq'" />
+          <SettingsPage v-else @logout="logout" />
         </main>
       </div>
 
-      <PlayerBar @error="showError" />
+      <PlayerBar @error="notify($event, true)" />
     </template>
+
+    <div
+      v-if="toast"
+      role="status"
+      class="fixed bottom-28 left-1/2 max-w-lg -translate-x-1/2 rounded-app border border-app-border bg-app-card-raised px-4 py-2 text-sm shadow-lg"
+      :class="toast.error ? 'text-app-danger' : 'text-app-text-strong'"
+    >
+      {{ toast.text }}
+    </div>
   </div>
 </template>

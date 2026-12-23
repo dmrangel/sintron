@@ -361,6 +361,26 @@ Fontes: [neutroncode.com/apps/player](https://neutroncode.com/apps/player),
 3. Sistema de temas: implementar a arquitetura de duas camadas da seção "Design system", começando pelos três temas Modrinth, com troca em tempo real.
 4. Layout inspirado no Modrinth App: barra lateral de navegação fixa (surface-2), conteúdo em cards (surface-3) e barra de reprodução fixa embaixo.
 
+**Situação em 23/12/2026: implementada, aguardando a confirmação do usuário.**
+
+Verificado por script na interface do app, com a conta real:
+- [x] Busca (10 por página + "Mostrar mais"), curtidas com rolagem, playlists, artista, álbum, fila e tela inicial (artistas do mês).
+- [x] Tocar uma playlist a partir de uma faixa (3ª faixa, posição avançando).
+- [x] Aleatório e os três modos de repetir; atalhos Espaço, Ctrl+K e Alt+←.
+- [x] Curva do EQ: criar banda com duplo clique, arrastar e mudar o Q chegam ao CamillaDSP. Fórmulas do `biquad.rs` 4.1.3 conferidas em 9 pontos de referência.
+- [x] Temas escuro e claro. Valores de `variables.css` (substituiu o `variables.scss` em 15/12/2026).
+
+Ainda não testado:
+- [ ] Curtir/descurtir, adicionar à fila, tocar a partir de curtidas/busca, tela de álbuns salvos, tema OLED, botão lateral do mouse, teclado na curva do EQ.
+- [ ] Volta para a tela de entrada quando o login vence (6 meses).
+
+RAM (release, tocando): **477 MB privados** = `spotron.exe` 9 + WebView2 da UI 247 + Edge do player 216 + CamillaDSP 5. Subiu em relação à Fase 2 (395 MB), por causa da interface; meta de 250 MB não atingida.
+
+Limites da Web API lidos na documentação em 23/12/2026 (nível "Personal", antigo modo de desenvolvimento):
+- Playlists de outras pessoas voltaram a abrir (dez/2026); as criadas pelo Spotify respondem 404. Sem recomendações, rádio nem artistas relacionados.
+- O login vale 6 meses a partir da autorização (regra de jun/2026); renovar o token não estende esse prazo.
+- Cota por conta de desenvolvedor, sem número publicado: a UI guarda respostas em memória por alguns minutos.
+
 ### Fase 4: Visualizador e polimento
 
 1. Capturar o áudio do "CABLE Output" em paralelo ao CamillaDSP (WASAPI shared aceita vários clientes de captura), calcular a FFT (crate `rustfft`) e emitir eventos Tauri a ~30–60 fps. Só análise em memória, nada é gravado.
@@ -402,6 +422,8 @@ Fontes: [neutroncode.com/apps/player](https://neutroncode.com/apps/player),
 | 2026-11-17 | **Spike B aprovado; Fase 0 concluída.** `chunksize` 1024 / `target_level` 1024; WebSocket 0,1–1,5 ms; 0 clipping; troca de saída transparente com `device: null`. RAM: CamillaDSP 5 MB, Edge 444 MB. | Medido em 10 min cronometrados com música, pause, troca de dispositivo e de saída. |
 | 2026-11-17 | Edge do player com `--disable-gpu`, serviços extras desligados e `--disable-site-isolation-trials`. | 403 → 213 MB. A GPU sozinha era 161 MB (a janela não tem vídeo). Sem isolamento é aceitável porque o perfil só abre a página local com o iframe do Spotify. |
 | 2026-11-17 | **Fase 1 concluída.** Edge do player fora da tela + flags anti-oclusão; Job Object (KILL_ON_JOB_CLOSE) prende o Edge ao app; controle da reprodução pela Web API com `device_id`. RAM total 373 MB. | Sem as flags anti-oclusão o SDK não toca com a janela fora da tela. |
+| 2026-12-23 | **A avaliar: Spotify Soloist no lugar do Edge.** Segundo a documentação: player oficial sem janela (dispositivo Connect), Windows x64 desde out/2026, até 24-bit/44,1 kHz, `--audio-device` por ID de endpoint WASAPI. | Hipótese, ainda sem teste: tocar direto no "CABLE Input" e dispensar o Edge (216 MB), o Widevine e o ajuste no Mixer. Contras: chave por usuário (Premium), builds expiram em 90 dias, não pode ser redistribuído; o VB-CABLE continua necessário. |
+| 2026-12-23 | Rever o visualizador antes da Fase 4. | A política de desenvolvedor vigente a partir de 07/01/2027 restringe analisar o conteúdo e sincronizá-lo com visuais; a FFT pode cair aí. EQ não é citado: segue zona cinzenta. |
 | 2026-11-17 | **Fase 2 concluída.** Volume do app = volume principal do CamillaDSP; efeitos do Neutron implementados (exceto os opcionais da Fase 4). RAM 395 MB. | Critérios testados pelo usuário; configs validadas pelo CamillaDSP. |
 | 2026-11-17 | Janela do Edge do player sem botão na barra de tarefas (WS_EX_TOOLWINDOW). | O usuário via dois ícones (Spotron + globo do Edge). |
 | 2026-11-17 | VB-CABLE continua obrigatório. | O áudio é DRM e sai do Edge direto para um dispositivo: sem cabo não há onde inserir o DSP. Captura por processo tocaria o som em dobro; processar na página não funciona com EME; driver próprio exige assinatura. Facilitar depois: detectar o cabo e rotear o Edge sozinho (interface não documentada IAudioPolicyConfigFactory). |

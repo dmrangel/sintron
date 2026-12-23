@@ -32,6 +32,8 @@ function post(extra) {
     paused: s ? s.paused : true,
     position: s ? s.position : 0,
     duration: s ? s.duration : 0,
+    shuffle: !!(s && s.shuffle),
+    repeat: s ? s.repeat_mode : 0, // 0 = não, 1 = contexto, 2 = faixa
     ts: Date.now(),
     track: t ? {
       uri: t.uri,

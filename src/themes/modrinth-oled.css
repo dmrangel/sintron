@@ -1,0 +1,17 @@
+/* OLED: bloco .oled-mode de modrinth/code, packages/assets/styles/variables.css (23/12/2026).
+   O que o bloco não redefine vem do tema escuro. Só valores; o arquivo é GPL-3.0. */
+.theme-modrinth-oled {
+  --surface-1: #000000;
+  --surface-2: #09090a;
+  --surface-3: #101013;
+  --surface-4: #1b1b20;
+  --surface-5: #35363c;
+  --color-text-primary: #ffffff;
+  --color-text-default: #b0bac5;
+  --color-text-tertiary: #96a2b0;
+  --color-brand: #1bd96a;
+  --color-brand-highlight: rgba(27, 217, 106, 0.25);
+  --color-accent-contrast: #000000;
+  --color-red: #ff496e;
+  color-scheme: dark;
+}

@@ -17,6 +17,8 @@ pub struct Status {
     client_id: Option<String>,
     logged_in: bool,
     device_ready: bool,
+    /// Falta permissão nova: pedir para entrar de novo.
+    needs_relogin: bool,
     redirect_uri: &'static str,
 }
 
@@ -26,6 +28,7 @@ pub fn app_status(state: State<'_, AppState>) -> Status {
         client_id: state.client_id(),
         logged_in: state.spotify.logged_in(),
         device_ready: state.device_id.lock().unwrap().is_some(),
+        needs_relogin: state.spotify.missing_scopes(),
         redirect_uri: spotify::REDIRECT_URI,
     }
 }

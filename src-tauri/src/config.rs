@@ -31,6 +31,10 @@ pub struct Tokens {
     pub refresh_token: String,
     pub expires_at: u64,
     pub scope: Option<String>,
+    /// Quando o usuário autorizou. O refresh token vale 6 meses a partir daqui (regra do Spotify de
+    /// jun/2026) e renovar o access token não estende esse prazo.
+    #[serde(default)]
+    pub authorized_at: Option<u64>,
 }
 
 fn load<T: DeserializeOwned>(name: &str) -> Option<T> {

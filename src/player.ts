@@ -18,6 +18,8 @@ export interface PlayerState {
   paused: boolean;
   position: number;
   duration: number;
+  shuffle: boolean;
+  repeat: 0 | 1 | 2;
   ts: number;
   track: Track | null;
   error?: string;
@@ -27,6 +29,7 @@ export interface Status {
   client_id: string | null;
   logged_in: boolean;
   device_ready: boolean;
+  needs_relogin: boolean;
   redirect_uri: string;
 }
 

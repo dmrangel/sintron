@@ -5,6 +5,7 @@ mod commands;
 mod config;
 mod dsp;
 mod dsp_commands;
+mod library;
 mod player;
 mod procjob;
 mod spotify;
@@ -64,6 +65,24 @@ fn main() {
             commands::prev,
             commands::seek,
             commands::set_volume,
+            library::lib_search,
+            library::lib_playlists,
+            library::lib_liked,
+            library::lib_albums,
+            library::lib_playlist_items,
+            library::lib_album,
+            library::lib_artist,
+            library::lib_artist_albums,
+            library::lib_recent,
+            library::lib_top,
+            library::lib_queue,
+            library::lib_is_liked,
+            library::lib_set_liked,
+            library::play_context,
+            library::play_tracks,
+            library::queue_add,
+            library::set_shuffle,
+            library::set_repeat,
             dsp_commands::dsp_get,
             dsp_commands::dsp_set_preset,
             dsp_commands::dsp_set_enabled,

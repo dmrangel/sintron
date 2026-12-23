@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "./themes/modrinth-dark.css";
+@import "./themes/modrinth-oled.css";
+@import "./themes/modrinth-light.css";
 @import "./tokens.css";
 
 /* Expõe os tokens do app como utilitários do Tailwind: bg-app-card, text-app-text, rounded-app... */
@@ -14,6 +16,7 @@
   --color-app-text-muted: var(--app-text-muted);
   --color-app-accent: var(--app-accent);
   --color-app-accent-soft: var(--app-accent-soft);
+  --color-app-on-accent: var(--app-on-accent);
   --color-app-danger: var(--app-danger);
   --radius-app-sm: var(--app-radius-sm);
   --radius-app: var(--app-radius);
@@ -32,4 +35,55 @@ body {
   color: var(--app-text);
   font-family: system-ui, "Segoe UI", sans-serif;
   user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+button,
+select,
+input[type="range"],
+input[type="checkbox"] {
+  cursor: pointer;
+}
+
+/* Trilha própria: com accent-color o Chromium escolhe uma trilha quase preta no tema claro. */
+input[type="range"] {
+  appearance: none;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--app-border);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--app-text-strong);
+  /* A sombra à esquerda do botão pinta a parte já percorrida. */
+  box-shadow: -1005px 0 0 1000px var(--app-accent);
+}
+
+input[type="range"]:disabled {
+  opacity: 0.4;
+}
+
+:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--app-border);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--app-radius-sm);
 }

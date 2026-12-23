@@ -1,7 +1,7 @@
 # Contexto
 Player Spotify para Windows: Tauri 2 (UI) + Spotify Web Playback SDK numa janela do Edge `--app`
 com perfil próprio + Web API (OAuth PKCE) + CamillaDSP (sidecar, capturando do VB-CABLE).
-Plano completo em PLANO.md. Fase 0 concluída em 17/11/2026.
+Plano completo em PLANO.md. Fases 0 a 2 concluídas; Fase 3 implementada, em teste (23/12/2026).
 O SDK NÃO roda no WebView2 do Tauri: o Spotify recusa a licença Widevine dele (HTTP 403).
 O Edge do player deve usar o Widevine EMBUTIDO: o baixado pelo component updater (4.10.3112.0) também
 leva 403 (faixas pulando). player.rs::pin_bundled_widevine cuida disso; não usar --disable-component-update.
@@ -15,7 +15,7 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   Não reintroduzir sem evidência nova. Registro em spikes/arquivo/librespot/.
 - Antes de usar qualquer endpoint da Web API, recurso do SDK ou config do CamillaDSP, conferir a
   documentação atual: o Spotify restringiu o modo de desenvolvimento em 2024 e 2026
-  (busca máx. 10 por página; itens só de playlists próprias/colaborativas; endpoints removidos).
+  (hoje nível "Personal"). Limites conferidos em 23/12/2026 no topo de src-tauri/src/library.rs.
   Versão fixada: CamillaDSP 4.1.3 (não usar 5.0-beta).
 - OAuth: Authorization Code com PKCE. Redirect em http://127.0.0.1:<porta>/callback
   (o Spotify não aceita `localhost`).
@@ -28,7 +28,7 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.
 - Frontend: Vue 3 + Tailwind. Componentes usam só tokens --app-* (tokens.css), nunca cores fixas.
-- Valores de tema vêm de packages/assets/styles/variables.scss do repositório modrinth/code.
+- Valores de tema vêm de packages/assets/styles/variables.css do repositório modrinth/code.
   Copiar valores, não inventar. Ler o LICENSE do pacote antes de copiar arquivos inteiros.
   Nunca usar logo, nome ou ícones da marca Modrinth.
 - Nunca commitar Client ID secreto, tokens ou refresh tokens (o fluxo PKCE não usa client secret).
