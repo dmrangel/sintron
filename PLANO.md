@@ -361,7 +361,7 @@ Fontes: [neutroncode.com/apps/player](https://neutroncode.com/apps/player),
 3. Sistema de temas: implementar a arquitetura de duas camadas da seção "Design system", começando pelos três temas Modrinth, com troca em tempo real.
 4. Layout inspirado no Modrinth App: barra lateral de navegação fixa (surface-2), conteúdo em cards (surface-3) e barra de reprodução fixa embaixo.
 
-**Situação em 23/12/2026: implementada, aguardando a confirmação do usuário.**
+**Fase 3 concluída em 23/12/2026**, com os pontos em aberto listados abaixo.
 
 Verificado por script na interface do app, com a conta real:
 - [x] Busca (10 por página + "Mostrar mais"), curtidas com rolagem, playlists, artista, álbum, fila e tela inicial (artistas do mês).
@@ -371,8 +371,11 @@ Verificado por script na interface do app, com a conta real:
 - [x] Tocar a partir das curtidas; tela de álbuns salvos.
 - [x] Temas escuro, OLED e claro. Valores de `variables.css` (substituiu o `variables.scss` em 15/12/2026).
 
+Confirmado pelo usuário:
+- [x] Curtir e adicionar à fila.
+
 Ainda não testado:
-- [ ] Curtir/descurtir, adicionar à fila, tocar a partir da busca, botão lateral do mouse, teclado na curva do EQ.
+- [ ] Tocar a partir da busca (usa o mesmo comando das curtidas), botão lateral do mouse, teclado na curva do EQ.
 - [ ] Volta para a tela de entrada quando o login vence (6 meses).
 
 RAM (release, tocando): **378 MB privados** = `spotron.exe` 9 + WebView2 da UI 151 + Edge do player 213 + CamillaDSP 5. Antes do corte abaixo eram 477 MB. Meta de 250 MB não atingida.

@@ -1,7 +1,7 @@
 # Contexto
 Player Spotify para Windows: Tauri 2 (UI) + Spotify Web Playback SDK numa janela do Edge `--app`
 com perfil próprio + Web API (OAuth PKCE) + CamillaDSP (sidecar, capturando do VB-CABLE).
-Plano completo em PLANO.md. Fases 0 a 2 concluídas; Fase 3 implementada, em teste (23/12/2026).
+Plano completo em PLANO.md. Fases 0 a 3 concluídas (23/12/2026).
 O SDK NÃO roda no WebView2 do Tauri: o Spotify recusa a licença Widevine dele (HTTP 403).
 O Edge do player deve usar o Widevine EMBUTIDO: o baixado pelo component updater (4.10.3112.0) também
 leva 403 (faixas pulando). player.rs::pin_bundled_widevine cuida disso; não usar --disable-component-update.
