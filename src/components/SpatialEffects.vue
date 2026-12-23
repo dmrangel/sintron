@@ -143,7 +143,7 @@ const ABOUT: Partial<Record<Mode, string>> = {
       </label>
       <p v-if="race" class="text-xs text-app-text-muted">
         Aplicado: atraso de {{ race.delay_samples }} amostras ({{ race.delay_us.toFixed(1) }} µs a 48 kHz),
-        compensação de ganho {{ race.gain_db.toFixed(1) }} dB, FIR de {{ race.taps }} coeficientes.
+        compensação de ganho {{ race.gain_db.toFixed(1) }} dB.
       </p>
     </div>
   </section>

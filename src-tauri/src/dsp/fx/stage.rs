@@ -2,7 +2,9 @@
 //! CamillaDSP (captura `Stdin`, F32_LE). Só em memória: nada de áudio vai para disco.
 //! Uma vez ligado fica até o app fechar (neutro, não altera o som), para ligar e desligar sem corte.
 
-use super::{limit::Limit, Chain, Effects};
+use super::limit::{After, Limit, Meter};
+use super::{Chain, Effects};
+use crate::dsp::spatial::Ambiophonics;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,12 +13,27 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 /// O que o usuário escolheu; a thread do som lê a cada pacote.
-pub type Shared = Arc<Mutex<Effects>>;
+pub type Shared = Arc<Mutex<Job>>;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Job {
+    pub fx: Effects,
+    pub race: Ambiophonics,
+    pub after: After,
+}
+
+impl Job {
+    /// Precisa passar por aqui? Reforço de equalizador também conta: é este limiter que o segura sem distorcer.
+    pub fn active(&self) -> bool {
+        let boost = self.after.correction.iter().chain(&self.after.eq).filter(|b| b.enabled && b.kind.has_gain()).map(|b| b.gain_db).fold(0.0, f64::max);
+        self.fx.active() || self.race.enabled || (self.after.limit && boost > 0.05)
+    }
+}
 
 /// Termina sozinha quando o CamillaDSP fecha (a escrita falha).
 pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rate: u32, on_error: impl Fn(String) + Send + 'static) {
     std::thread::spawn(move || {
-        let mut work = Work { chain: Chain::new(rate as f64), limit: Limit::new(rate as f64), fx: Effects::default(), shared: fx, bytes: vec![] };
+        let mut work = Work { chain: Chain::new(rate as f64), limit: Limit::new(rate as f64), meter: Meter::new(rate as f64), real: Meter::new(rate as f64), job: Job::default(), shared: fx, bytes: vec![] };
         let mut last = String::new();
         loop {
             match capture(&mut out, &mut work, &device, rate) {
@@ -42,7 +59,10 @@ pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rat
 struct Work {
     chain: Chain,
     limit: Limit,
-    fx: Effects,
+    meter: Meter,
+    /// Mede o que saiu depois do limiter.
+    real: Meter,
+    job: Job,
     shared: Shared,
     bytes: Vec<u8>,
 }
@@ -50,12 +70,21 @@ struct Work {
 impl Work {
     fn send(&mut self, out: &mut impl Write, samples: &[f32]) -> std::io::Result<()> {
         // Se a tela está mudando os valores agora, usa os anteriores: o som não espera.
-        if let Ok(fx) = self.shared.try_lock() {
-            self.fx.clone_from(&fx);
+        if let Ok(job) = self.shared.try_lock() {
+            if self.job != *job {
+                self.job.clone_from(&job);
+            }
+        }
+        if self.meter.set(&self.job.after) {
+            self.real.set(&self.job.after);
+            self.limit.reset();
         }
         self.bytes.clear();
         for s in samples.chunks_exact(2) {
-            let y = self.limit.run(self.chain.run([s[0] as f64, s[1] as f64], &self.fx));
+            let y = self.chain.run([s[0] as f64, s[1] as f64], &self.job.fx, &self.job.race);
+            let peak = self.meter.peak(y);
+            let y = self.limit.run(y, peak);
+            self.limit.check(self.real.peak(y));
             for v in y {
                 self.bytes.extend((v as f32).to_le_bytes());
             }
@@ -226,11 +255,11 @@ mod tests {
         // Um efeito muda o som sem reiniciar nada.
         std::thread::sleep(Duration::from_millis(500));
         let before = rms();
-        fx.lock().unwrap().bass_db = 12.0;
+        fx.lock().unwrap().fx.bass_db = 12.0;
         std::thread::sleep(Duration::from_secs(1));
         eprintln!("[{:.2} s] com graves: {before:.1} → {:.1} dB", t0.elapsed().as_secs_f64(), rms());
         assert!(rms() > before + 4.0);
-        *fx.lock().unwrap() = Effects::default();
+        *fx.lock().unwrap() = Job::default();
         eprintln!("[{:.2} s] reabrindo", t0.elapsed().as_secs_f64());
         // Troca de saída: os fluxos reabrem com a entrada pela metade.
         d.chunksize = 2048;

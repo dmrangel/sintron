@@ -7,7 +7,7 @@ fn tone(freq: f64, amp: f64, secs: f64) -> Vec<[f64; 2]> {
 }
 fn play(x: &[[f64; 2]], fx: &Effects) -> Vec<[f64; 2]> {
     let mut c = Chain::new(FS);
-    x.iter().map(|s| c.run(*s, fx)).collect()
+    x.iter().map(|s| c.run(*s, fx, &Ambiophonics::default())).collect()
 }
 fn rms(y: &[[f64; 2]], ch: usize) -> f64 {
     (y.iter().map(|s| s[ch] * s[ch]).sum::<f64>() / y.len() as f64).sqrt()
@@ -177,7 +177,7 @@ fn trocar_efeitos_nao_estala() {
     list.push(("neutro", Effects::default()));
     for (k, (name, fx)) in list.iter().enumerate() {
         for (n, s) in x.iter().enumerate() {
-            let y = c.run(*s, fx);
+            let y = c.run(*s, fx, &Ambiophonics::default());
             let step = (y[0] - last[0]).abs();
             if step > worst.0 && !(k == 0 && n < 100) {
                 worst = (step, name);
@@ -204,4 +204,65 @@ fn velocidade() {
     let t = std::time::Instant::now();
     let y = play(&x, &fx);
     eprintln!("{:.0}x o tempo real ({})", 20.0 / t.elapsed().as_secs_f64(), y.len());
+}
+
+/// Volume percebido de uma música típica com o efeito, em relação a sem ele: ruído rosa filtrado por K
+/// (como no EBU R128), laterais 10 dB abaixo do centro.
+fn loudness(run: &mut dyn FnMut([f64; 2]) -> [f64; 2]) -> f64 {
+    let mut seed = 1u64;
+    let mut noise = [Lp::new(60.0, FS), Lp::new(60.0, FS)];
+    let mut mids = [Lp::new(900.0, FS), Lp::new(900.0, FS)];
+    let mut k: [[Bq; 2]; 4] = std::array::from_fn(|_| [Bq::new(Kind::HighShelf(4.0), 1700.0, 0.7, FS), Bq::new(Kind::High, 38.0, 0.5, FS)]);
+    let (mut a, mut b) = (0.0, 0.0);
+    for n in 0..(8.0 * FS) as usize {
+        // Soma de filtros de 1 polo sobre ruído branco: cai ~3 dB por oitava.
+        let v = [0, 1].map(|i: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let w = (seed >> 33) as f64 / (1u64 << 31) as f64 * 2.0 - 1.0;
+            4.0 * noise[i].run(w) + 0.8 * mids[i].run(w) + 0.12 * w
+        });
+        let x = [0.2 * (v[0] + 0.316 * v[1]), 0.2 * (v[0] - 0.316 * v[1])];
+        let y = run(x);
+        let w = [x[0], x[1], y[0], y[1]];
+        let p: [f64; 4] = std::array::from_fn(|i| { let [s, h] = &mut k[i]; h.run(s.run(w[i])).powi(2) });
+        if n > 48000 {
+            a += p[0] + p[1];
+            b += p[2] + p[3];
+        }
+    }
+    10.0 * (b / a).log10()
+}
+
+/// 23/12/2026: o R.A.C.E. tocava ~9 dB mais baixo que o do Vértice e os ambientes, 2 a 4 dB abaixo da música
+/// original. Mais baixo sempre parece pior.
+#[test]
+fn efeito_espacial_nao_muda_o_volume() {
+    let off = Ambiophonics::default();
+    for space in [Space::Wide, Space::Room, Space::Orbit, Space::Surround, Space::Theater, Space::Holographic] {
+        let (fx, mut c) = (Effects { space, space_amount: 100.0, ..Default::default() }, Chain::new(FS));
+        let l = loudness(&mut |x| c.run(x, &fx, &off));
+        assert!(l.abs() < 1.0, "{space:?}: {l:+.1} dB");
+    }
+    for (attenuation_db, low_hz, high_hz) in [(3.0, 250.0, 5000.0), (2.0, 100.0, 12000.0), (6.0, 300.0, 4000.0)] {
+        let race = Ambiophonics { enabled: true, delay_us: 70.0, attenuation_db, low_hz, high_hz };
+        let mut c = Chain::new(FS);
+        let l = loudness(&mut |x| c.run(x, &Effects::default(), &race));
+        assert!(l.abs() < 1.5, "R.A.C.E. {attenuation_db} dB: {l:+.1} dB");
+    }
+}
+
+/// O processamento ao vivo é a mesma recursão que a tela descreve.
+#[test]
+fn race_ao_vivo_igual_ao_calculado() {
+    let race = Ambiophonics { enabled: true, ..Default::default() };
+    let (same, cross, _) = crate::dsp::spatial::race_impulse(&race, FS);
+    let mut c = Chain::new(FS);
+    for _ in 0..48000 {
+        c.run([0.0; 2], &Effects::default(), &race);
+    }
+    let g = db(race_gain(&race, FS));
+    for n in 0..200 {
+        let y = c.run([if n == 0 { 1.0 } else { 0.0 }, 0.0], &Effects::default(), &race);
+        assert!((y[0] - g * same[n]).abs() < 1e-6 && (y[1] - g * cross[n]).abs() < 1e-6, "amostra {n}: {y:?}");
+    }
 }

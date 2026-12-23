@@ -64,6 +64,8 @@ pub enum Kind {
     LowShelf(f64),
     HighShelf(f64),
     All,
+    Notch,
+    Band,
 }
 
 impl Bq {
@@ -80,6 +82,8 @@ impl Bq {
         let (b, a) = match kind {
             Kind::Low => ([(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0], [1.0 + al, -2.0 * c, 1.0 - al]),
             Kind::High => ([(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0], [1.0 + al, -2.0 * c, 1.0 - al]),
+            Kind::Notch => ([1.0, -2.0 * c, 1.0], [1.0 + al, -2.0 * c, 1.0 - al]),
+            Kind::Band => ([al, 0.0, -al], [1.0 + al, -2.0 * c, 1.0 - al]),
             Kind::All => ([1.0 - al, -2.0 * c, 1.0 + al], [1.0 + al, -2.0 * c, 1.0 - al]),
             Kind::Peak(g) => {
                 let g = 10f64.powf(g / 40.0);

@@ -3,13 +3,14 @@
 //! Mesma lista de efeitos do Vértice (github.com/skoolag3/VerticePlayerPC), com implementação própria.
 //!
 //! Ordem: tom → auto-gain → espaço → timbre → ambiência → restauradores → saturação → filtro de DAC.
-//! O limiter do CamillaDSP segura os picos no fim.
+//! No fim, o limiter (limit.rs) segura os picos sem cortar a onda; o do CamillaDSP é a última garantia.
 
 mod blocks;
-mod limit;
+pub mod limit;
 mod pitch;
 pub mod stage;
 
+use super::spatial::{race_gain, Ambiophonics};
 use blocks::*;
 use pitch::Pitch;
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,7 @@ struct Recipe {
     diffuse: f64,
     sub: f64,
     orbit: bool,
+    /// Deixa a música no mesmo volume com e sem o efeito (teste efeito_espacial_nao_muda_o_volume).
     trim_db: f64,
 }
 
@@ -128,12 +130,12 @@ fn recipe(s: Space) -> Recipe {
     let r = |side, cross, early, diffuse, sub, trim_db| Recipe { side, cross, early, diffuse, sub, orbit: s == Space::Orbit, trim_db };
     match s {
         Space::Off => r(1.0, 0.0, 0.0, 0.0, 1.0, 0.0),
-        Space::Wide => r(1.8, 0.0, 0.0, 0.22, 1.0, -1.0),
-        Space::Room => r(1.25, 0.16, 0.38, 0.18, 1.0, -1.5),
-        Space::Orbit => r(1.35, 0.0, 0.28, 0.28, 1.0, -1.0),
-        Space::Surround => r(1.55, 0.1, 0.45, 0.45, 1.0, -2.0),
-        Space::Theater => r(1.6, 0.0, 0.5, 0.3, 1.3, -2.5),
-        Space::Holographic => r(1.45, 0.16, 0.35, 0.55, 1.1, -2.0),
+        Space::Wide => r(1.8, 0.0, 0.0, 0.22, 1.0, -0.7),
+        Space::Room => r(1.25, 0.16, 0.38, 0.18, 1.0, 0.2),
+        Space::Orbit => r(1.35, 0.0, 0.28, 0.28, 1.0, 3.1),
+        Space::Surround => r(1.55, 0.1, 0.45, 0.45, 1.0, -0.2),
+        Space::Theater => r(1.6, 0.0, 0.5, 0.3, 1.3, -0.7),
+        Space::Holographic => r(1.45, 0.16, 0.35, 0.55, 1.1, 0.0),
     }
 }
 
@@ -221,6 +223,52 @@ impl Spatial {
         }
         let g = db(r.trim_db);
         [0, 1].map(|ch| x[ch] + wet * (out[ch] * g - x[ch]))
+    }
+}
+
+/// Ambiophonic R.A.C.E. (Glasgal & Miller, 2007): Lo = L − a·BP·z^−d·Ro e o mesmo para Ro, recursivo.
+struct Race {
+    set: Ambiophonics,
+    wet: Smooth,
+    gain: f64,
+    band: [[Bq; 2]; 2],
+    last: [Delay; 2],
+    fs: f64,
+}
+
+impl Race {
+    fn new(fs: f64) -> Self {
+        let mut r = Self { set: Ambiophonics::default(), wet: Smooth::new(0.0, fs), gain: 1.0, band: Default::default(), last: [Delay::ms(0.0, fs), Delay::ms(0.0, fs)], fs };
+        r.tune(&Ambiophonics::default());
+        r
+    }
+
+    fn tune(&mut self, a: &Ambiophonics) {
+        let q = std::f64::consts::FRAC_1_SQRT_2;
+        self.gain = db(race_gain(a, self.fs));
+        self.band = std::array::from_fn(|_| [Bq::new(Kind::High, a.low_hz, q, self.fs), Bq::new(Kind::Low, a.high_hz, q, self.fs)]);
+        self.last = std::array::from_fn(|_| Delay::ms(a.delay_us / 1000.0, self.fs));
+        self.set = a.clone();
+    }
+
+    fn run(&mut self, x: [f64; 2], a: &Ambiophonics) -> [f64; 2] {
+        // Ajuste novo: some, refaz e volta.
+        let same = Ambiophonics { enabled: self.set.enabled, ..a.clone() } == self.set;
+        let wet = self.wet.to(if a.enabled && same { 1.0 } else { 0.0 });
+        if !same && wet < 0.002 {
+            self.tune(a);
+        }
+        if wet == 0.0 {
+            return x;
+        }
+        let g = db(-self.set.attenuation_db);
+        let y = [0, 1].map(|ch| {
+            let [hp, lp] = &mut self.band[ch];
+            x[ch] - g * lp.run(hp.run(self.last[1 - ch].out()))
+        });
+        self.last[0].push(y[0]);
+        self.last[1].push(y[1]);
+        [0, 1].map(|ch| x[ch] + wet * (y[ch] * self.gain - x[ch]))
     }
 }
 
@@ -511,6 +559,7 @@ pub struct Chain {
     tuned: Smooth,
     gain: AutoGain,
     space: Spatial,
+    race: Race,
     tone: Tone,
     reverb: Reverb,
     restore: Restore,
@@ -524,6 +573,7 @@ impl Chain {
             tuned: Smooth::new(0.0, fs),
             gain: AutoGain::new(fs),
             space: Spatial::new(fs),
+            race: Race::new(fs),
             tone: Tone::new(fs),
             reverb: Reverb::new(fs),
             restore: Restore::new(fs),
@@ -531,13 +581,14 @@ impl Chain {
         }
     }
 
-    pub fn run(&mut self, x: [f64; 2], fx: &Effects) -> [f64; 2] {
+    pub fn run(&mut self, x: [f64; 2], fx: &Effects, race: &Ambiophonics) -> [f64; 2] {
         let ratio = fx.ratio();
         let tuned = self.tuned.to(if ratio == 1.0 { 0.0 } else { 1.0 });
         let p = self.pitch.run(x, ratio);
         let mut y = [0, 1].map(|ch| x[ch] + tuned * (p[ch] - x[ch]));
         y = self.gain.run(y, fx);
         y = self.space.run(y, fx);
+        y = self.race.run(y, race);
         y = self.tone.run(y, fx);
         y = self.reverb.run(y, fx);
         y = self.restore.run(y, fx);

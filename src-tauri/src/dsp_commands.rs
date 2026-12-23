@@ -81,16 +81,14 @@ pub struct RaceInfo {
     delay_us: f64,
     delay_samples: usize,
     gain_db: f64,
-    taps: usize,
 }
 
 /// O que o R.A.C.E. realmente aplica: atraso arredondado para amostras e compensação de ganho.
 #[tauri::command]
 pub fn race_info(state: State<'_, AppState>, params: crate::dsp::spatial::Ambiophonics) -> RaceInfo {
-    let fs = state.dsp.settings.lock().unwrap().devices.samplerate as f64;
-    let (same, _, d) = crate::dsp::spatial::race_impulse(&params, fs);
-    let (_, delay_us, gain_db) = crate::dsp::spatial::ambiophonics(&params, fs);
-    RaceInfo { delay_us, delay_samples: d, gain_db, taps: same.len() }
+    let fs = state.dsp.settings.lock().unwrap().devices.capture_samplerate as f64;
+    let (_, _, d) = crate::dsp::spatial::race_impulse(&params, fs);
+    RaceInfo { delay_us: d as f64 / fs * 1e6, delay_samples: d, gain_db: crate::dsp::spatial::race_gain(&params, fs) }
 }
 
 #[tauri::command]

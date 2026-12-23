@@ -50,7 +50,6 @@ export interface RaceInfo {
   delay_us: number;
   delay_samples: number;
   gain_db: number;
-  taps: number;
 }
 
 // Presets clássicos do bs2b (bs2b.sourceforge.net).

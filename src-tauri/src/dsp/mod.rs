@@ -148,12 +148,9 @@ impl Dsp {
 
     /// Passa os efeitos para a thread do som. Devolve true se ela precisa entrar no caminho agora.
     fn sync_effects(&self) -> bool {
-        let fx = {
-            let s = self.settings.lock().unwrap();
-            if s.enabled { s.preset.effects.clone() } else { Default::default() }
-        };
-        let active = fx.active();
-        *self.effects.lock().unwrap() = fx;
+        let job = job(&self.settings.lock().unwrap());
+        let active = job.active();
+        *self.effects.lock().unwrap() = job;
         active && !self.staged.swap(true, Ordering::SeqCst)
     }
 
@@ -236,7 +233,11 @@ impl Dsp {
 
     /// Volume do app ao vivo (SetVolume no fader Main; não recarrega a config).
     pub fn set_volume(&self, percent: f64) -> Result<(), String> {
-        self.settings.lock().unwrap().volume = percent.clamp(0.0, 100.0);
+        {
+            let mut s = self.settings.lock().unwrap();
+            s.volume = percent.clamp(0.0, 100.0);
+            *self.effects.lock().unwrap() = job(&s);
+        }
         self.save_settings()?;
         let r = self.ws(&[json!({ "SetVolume": extras::percent_to_db(percent) })])?;
         match r[0]["SetVolume"]["result"].as_str() {
@@ -266,6 +267,27 @@ impl Dsp {
     pub fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
         self.proc.lock().unwrap().take();
+    }
+}
+
+/// O que a thread do som precisa saber: os efeitos dela e o que o CamillaDSP soma depois.
+fn job(s: &DspSettings) -> fx::stage::Job {
+    let p = &s.preset;
+    let volume = extras::percent_to_db(s.volume);
+    if !s.enabled {
+        return fx::stage::Job { after: fx::limit::After { limit: p.limiter.enabled, gain_db: volume, ..Default::default() }, ..Default::default() };
+    }
+    let correction = p.correction.as_ref().filter(|c| c.enabled);
+    fx::stage::Job {
+        fx: p.effects.clone(),
+        race: p.ambiophonics.clone(),
+        after: fx::limit::After {
+            limit: p.limiter.enabled,
+            gain_db: volume + p.preamp_db + correction.map_or(0.0, |c| c.preamp_db),
+            correction: correction.map_or(vec![], |c| c.filters.clone()),
+            eq: p.filters.clone(),
+            target: p.eq_target,
+        },
     }
 }
 
@@ -395,7 +417,7 @@ mod tests {
         for reverb in [0.0, 50.0] {
             dsp.settings.lock().unwrap().preset.effects.reverb = reverb;
             dsp.apply().unwrap();
-            assert_eq!(dsp.effects.lock().unwrap().reverb, reverb);
+            assert_eq!(dsp.effects.lock().unwrap().fx.reverb, reverb);
         }
         // Se cair, o supervisor reabre já com a entrada nova.
         dsp.proc.lock().unwrap().as_mut().unwrap().child.kill().unwrap();

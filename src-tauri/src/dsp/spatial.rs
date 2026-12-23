@@ -1,12 +1,12 @@
 //! Efeitos espaciais: crossfeed (fones) e Ambiophonic R.A.C.E. (caixas). Um exclui o outro.
 //!
-//! Ambos usam o mesmo esqueleto no CamillaDSP 4.1.3 (sintaxe conferida em src/config/mod.rs):
+//! O crossfeed usa este esqueleto no CamillaDSP 4.1.3 (sintaxe conferida em src/config/mod.rs):
 //!   Mixer 2→4 [L, R, R, L] → filtros por canal → Mixer 4→2 (out0 = ch0 + ch2, out1 = ch1 + ch3).
 //! Assim cada saída recebe o "próprio" canal (ch0/ch1) mais o caminho cruzado do oposto (ch2/ch3).
 //!
 //! R.A.C.E. (Glasgal & Miller, 2007): Lo = L − a·BP·z^−d·Ro e Ro = R − a·BP·z^−d·Lo, recursivo.
-//! O pipeline do CamillaDSP não tem realimentação, então a recursão é simulada aqui com um impulso
-//! (com o passa-faixa dentro do laço) e vira dois FIR: h_same (L→Lo) e h_cross (R→Lo).
+//! O pipeline do CamillaDSP não tem realimentação: a recursão roda em fx::Race. Aqui ela é simulada com um
+//! impulso para calcular o ganho e o que a tela mostra.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -84,20 +84,22 @@ pub struct Spatial {
     pub steps: Vec<Value>,
 }
 
-/// Crossfeed estilo bs2b: caminho cruzado = passa-baixa de 1ª ordem + atraso de 0,3 ms, com nível
-/// `level_db` abaixo do direto nos graves. Ganhos normalizados para a soma em fase não passar de 0 dB.
+/// Crossfeed estilo bs2b: caminho cruzado = passa-baixa de 1ª ordem, que já atrasa os graves uns 0,2 ms,
+/// com nível `level_db` abaixo do direto. O caminho direto tem os agudos reforçados no mesmo tanto que o cruzado
+/// perde: o que está no centro (voz, baixo) sai com o timbre original.
 pub fn crossfeed(cf: &Crossfeed) -> Spatial {
     let c = db_to_lin(-cf.level_db);
     let (g_same, g_cross) = (1.0 / (1.0 + c), c / (1.0 + c));
     let mut filters = Map::new();
     filters.insert("xf_lp".into(), json!({ "type": "Biquad", "parameters": { "type": "LowpassFO", "freq": cf.cutoff_hz } }));
-    filters.insert("xf_delay".into(), json!({ "type": "Delay", "parameters": { "delay": 0.3, "unit": "ms", "subsample": true } }));
+    filters.insert("xf_shelf".into(), json!({ "type": "Biquad", "parameters": { "type": "HighshelfFO", "freq": cf.cutoff_hz * (1.0 + c).sqrt(), "gain": 20.0 * (1.0 + c).log10() } }));
     let mut mixers = Map::new();
     mixers.insert("xf_split".into(), split_mixer());
     mixers.insert("xf_merge".into(), merge_mixer(g_same, g_cross));
     let steps = vec![
         json!({ "type": "Mixer", "name": "xf_split" }),
-        json!({ "type": "Filter", "channels": [2, 3], "names": ["xf_lp", "xf_delay"] }),
+        json!({ "type": "Filter", "channels": [2, 3], "names": ["xf_lp"] }),
+        json!({ "type": "Filter", "channels": [0, 1], "names": ["xf_shelf"] }),
         json!({ "type": "Mixer", "name": "xf_merge" }),
     ];
     Spatial { filters, mixers, steps }
@@ -171,44 +173,21 @@ pub fn race_impulse(a: &Ambiophonics, fs: f64) -> (Vec<f64>, Vec<f64>, usize) {
     (lo, ro, d)
 }
 
-/// Pico (dB) da resposta de um FIR entre 20 Hz e 20 kHz.
-fn peak_db(h: &[f64], fs: f64) -> f64 {
-    let mut peak: f64 = 0.0;
-    for i in 0..240 {
-        let f = 20.0 * (1000f64).powf(i as f64 / 239.0);
+/// Ganho (dB) que deixa uma música típica no mesmo volume com e sem o R.A.C.E.: energia igual por oitava e
+/// laterais 10 dB abaixo do centro. O limiter (fx::limit) cuida dos picos.
+pub fn race_gain(a: &Ambiophonics, fs: f64) -> f64 {
+    let (same, cross, _) = race_impulse(a, fs);
+    let power = |sign: f64, f: f64| {
         let w = 2.0 * PI * f / fs;
         let (mut re, mut im) = (0.0, 0.0);
-        for (n, v) in h.iter().enumerate() {
-            re += v * (w * n as f64).cos();
-            im -= v * (w * n as f64).sin();
+        for (n, (s, c)) in same.iter().zip(&cross).enumerate() {
+            re += (s + sign * c) * (w * n as f64).cos();
+            im += (s + sign * c) * (w * n as f64).sin();
         }
-        peak = peak.max((re * re + im * im).sqrt());
-    }
-    20.0 * peak.max(1e-12).log10()
-}
-
-/// R.A.C.E. como dois FIR, com compensação automática de ganho (o pior caso entre sinal em fase e
-/// em contrafase não passa de 0 dB). Devolve também o atraso efetivo e o ganho aplicado.
-pub fn ambiophonics(a: &Ambiophonics, fs: f64) -> (Spatial, f64, f64) {
-    let (same, cross, d) = race_impulse(a, fs);
-    let mid: Vec<f64> = same.iter().zip(&cross).map(|(s, c)| s + c).collect();
-    let side: Vec<f64> = same.iter().zip(&cross).map(|(s, c)| s - c).collect();
-    let peak = peak_db(&mid, fs).max(peak_db(&side, fs)).max(0.0);
-    let comp = db_to_lin(-peak);
-    let mut filters = Map::new();
-    filters.insert("race_same".into(), json!({ "type": "Conv", "parameters": { "type": "Values", "values": same } }));
-    filters.insert("race_cross".into(), json!({ "type": "Conv", "parameters": { "type": "Values", "values": cross } }));
-    let mut mixers = Map::new();
-    mixers.insert("race_split".into(), split_mixer());
-    mixers.insert("race_merge".into(), merge_mixer(comp, comp));
-    let steps = vec![
-        json!({ "type": "Mixer", "name": "race_split" }),
-        json!({ "type": "Filter", "channels": [0, 1], "names": ["race_same"] }),
-        json!({ "type": "Filter", "channels": [2, 3], "names": ["race_cross"] }),
-        json!({ "type": "Mixer", "name": "race_merge" }),
-    ];
-    let delay_us = d as f64 / fs * 1e6;
-    (Spatial { filters, mixers, steps }, delay_us, -peak)
+        re * re + im * im
+    };
+    let mean = (0..120).map(|i| 20.0 * 1000f64.powf(i as f64 / 119.0)).map(|f| (power(1.0, f) + 0.1 * power(-1.0, f)) / 1.1).sum::<f64>() / 120.0;
+    -10.0 * mean.log10()
 }
 
 #[cfg(test)]
@@ -225,9 +204,6 @@ mod tests {
         // O primeiro termo cruzado (n = d) é negativo: cancelamento.
         let first_cross = cross.iter().position(|v| v.abs() > 1e-6).unwrap();
         assert!(first_cross >= d && cross[first_cross] < 0.0);
-        let (_, delay_us, gain_db) = ambiophonics(&a, 48000.0);
-        assert!((delay_us - 62.5).abs() < 0.01);
-        assert!(gain_db <= 0.0 && gain_db > -20.0, "compensação {gain_db} dB");
     }
 
     #[test]

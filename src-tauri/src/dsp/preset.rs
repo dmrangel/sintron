@@ -247,13 +247,8 @@ pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
         if ms {
             pipeline.push(json!({ "type": "Mixer", "name": "ms_out" }));
         }
-        let space = if preset.ambiophonics.enabled {
-            Some(spatial::ambiophonics(&preset.ambiophonics, devices.samplerate as f64).0)
-        } else if preset.crossfeed.enabled {
-            Some(spatial::crossfeed(&preset.crossfeed))
-        } else {
-            None
-        };
+        // O R.A.C.E. roda antes (fx).
+        let space = (preset.crossfeed.enabled && !preset.ambiophonics.enabled).then(|| spatial::crossfeed(&preset.crossfeed));
         if let Some(sp) = space {
             filters.extend(sp.filters);
             mixers.extend(sp.mixers);
