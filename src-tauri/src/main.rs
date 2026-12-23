@@ -28,6 +28,7 @@ impl AppState {
 }
 
 fn main() {
+    config::migrate_from_spotron();
     let state = AppState {
         config: Mutex::new(config::load_config()),
         spotify: spotify::Spotify::new(),
@@ -98,7 +99,7 @@ fn main() {
             dsp_commands::open_volume_mixer,
         ])
         .build(tauri::generate_context!())
-        .expect("erro ao iniciar o Spotron")
+        .expect("erro ao iniciar o Sintron")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;

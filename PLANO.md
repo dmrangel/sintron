@@ -196,7 +196,7 @@ Cada fase só começa quando a anterior cumpre os critérios de aceite.
 **Critérios de aceite:**
 - [x] Widevine disponível no WebView2 (`requestMediaKeySystemAccess` resolve). *17/11/2026: OK, Edge/WebView2 157, `com.widevine.alpha` SW_SECURE_CRYPTO, sem configuração.*
 - [x] Toca 10 minutos seguidos, com troca de faixa e seek, sem erro de licença.
-  *17/11/2026, **Chrome `--app` via `player.py`: aprovado.** Contador em 10 min tocando (~12 min de sessão), 0 erros, 3 idas e voltas da reprodução entre o Spotron e outros dispositivos (celular, iPad, PC), troca de faixa automática OK.*
+  *17/11/2026, **Chrome `--app` via `player.py`: aprovado.** Contador em 10 min tocando (~12 min de sessão), 0 erros, 3 idas e voltas da reprodução entre o Sintron e outros dispositivos (celular, iPad, PC), troca de faixa automática OK.*
   *17/11/2026, **WebView2: falhou.** O servidor de licença do Spotify (`/v1/widevine-license/v1/audio/license`) respondeu HTTP 403 em 13 de 14 pedidos; as faixas pulam com `playback_error`. O SDK carrega, o CDN entrega o áudio, só a licença é recusada (provável falta de assinatura VMP aceita pelo Spotify no WebView2).*
   ***Chrome `--app`: funcionou.** 4 de 4 licenças HTTP 200, 0 `playback_error`, troca de faixa, voltar e seek OK, qualidade boa segundo o usuário. Tocou ~4 min contínuos (o usuário encerrou antes dos 10 min).*
 - [x] Plano B validado: Chrome em `--app=http://127.0.0.1:8890/` com `--user-data-dir` próprio (`sdk/browser_serve.py`). Edge `--app` ainda não testado.
@@ -261,13 +261,13 @@ Cada fase só começa quando a anterior cumpre os critérios de aceite.
    | sem GPU + extras + só 1 renderer | 203–235 MB | inconclusivo (2×), descartado |
 
 **Critérios de aceite** (17/11/2026, app em `src/` + `src-tauri/`, página do player em `src-tauri/player/player.html`):
-- [x] Login funciona e persiste entre reinícios (Client ID e tokens em `%APPDATA%\Spotron`; o app foi reaberto várias vezes sem pedir login).
+- [x] Login funciona e persiste entre reinícios (Client ID e tokens em `%APPDATA%\Sintron`; o app foi reaberto várias vezes sem pedir login).
 - [x] Tocar uma URI colada na UI funciona (links `open.spotify.com/...` e URIs `spotify:` de faixa, álbum, playlist, artista, episódio).
-- [x] Controles básicos funcionam (play/pause, anterior/próxima, seek, volume; confirmado pelo usuário). O app aparece como "Spotron" no celular.
-- [x] RAM medida (release, tocando): **373 MB privados** no total = `spotron.exe` 6 MB + WebView2 da UI 158 MB (6 processos) + Edge do player 204 MB (8) + CamillaDSP 5 MB. Acima da meta de 250 MB: próximo corte é o WebView2 da UI (testar `--disable-gpu` e afins via `additionalBrowserArgs`).
+- [x] Controles básicos funcionam (play/pause, anterior/próxima, seek, volume; confirmado pelo usuário). O app aparece como "Sintron" no celular.
+- [x] RAM medida (release, tocando): **373 MB privados** no total = `sintron.exe` 6 MB + WebView2 da UI 158 MB (6 processos) + Edge do player 204 MB (8) + CamillaDSP 5 MB. Acima da meta de 250 MB: próximo corte é o WebView2 da UI (testar `--disable-gpu` e afins via `additionalBrowserArgs`).
 
-*Bug encontrado e corrigido:* com a janela do Edge fora da tela (`--window-position=-32000,-32000`) a página ficava `hidden` e o SDK aceitava a transferência mas não tocava (posição parada, sem pedir licença, sem erro). Correção: `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` e `CalculateNativeWinOcclusion` em `--disable-features`. Diagnóstico com `SPOTRON_EDGE_DEBUG=1` (DevTools em 9223) + `spikes/fase0/sdk/cdp_watch.py 9223`.
-*Job Object verificado:* matar o `spotron.exe` derruba todos os processos do Edge do player (0 órfãos).
+*Bug encontrado e corrigido:* com a janela do Edge fora da tela (`--window-position=-32000,-32000`) a página ficava `hidden` e o SDK aceitava a transferência mas não tocava (posição parada, sem pedir licença, sem erro). Correção: `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` e `CalculateNativeWinOcclusion` em `--disable-features`. Diagnóstico com `SINTRON_EDGE_DEBUG=1` (DevTools em 9223) + `spikes/fase0/sdk/cdp_watch.py 9223`.
+*Job Object verificado:* matar o `sintron.exe` derruba todos os processos do Edge do player (0 órfãos).
 
 ### Fase 2: DSP integrado
 
@@ -302,10 +302,10 @@ Cada fase só começa quando a anterior cumpre os critérios de aceite.
 - [x] Crossfeed (bs2b: LowpassFO + 0,3 ms no caminho cruzado, ganhos normalizados, presets Padrão/Chu Moy/Jan Meier) e **Ambiophonic R.A.C.E.** (recursão simulada com passa-faixa no laço → 2 FIR via `Conv Values`, atraso em amostras inteiras, compensação automática de ganho). Exclusivos entre si. Configs validadas pelo `camilladsp -c`; usuário confirmou os dois funcionando.
 - [x] Demais efeitos: loudness adaptativo (`Loudness`, fader Main), alinhamento de tempo (`Delay` por canal), proteção de caixas (`BiquadCombo` Butterworth 4ª ordem), inversão de fase (`Gain inverted`), balanço, mono e troca L/R (`Mixer`). Config com tudo ligado validada pelo `camilladsp -c`; usuário confirmou de ouvido.
 - [x] Volume do app no volume principal do CamillaDSP (`SetVolume` ao vivo, `--gain` na inicialização, curva 40·log10); o SDK fica em 100%.
-- [x] RAM (release, tocando, loudness ligado): **395 MB privados** = `spotron.exe` 6 + WebView2 da UI 183 (6 proc.) + Edge do player 201 (8) + CamillaDSP 5. Acima da meta de 250 MB; o próximo corte é o WebView2 da UI.
+- [x] RAM (release, tocando, loudness ligado): **395 MB privados** = `sintron.exe` 6 + WebView2 da UI 183 (6 proc.) + Edge do player 201 (8) + CamillaDSP 5. Acima da meta de 250 MB; o próximo corte é o WebView2 da UI.
 
 **Fase 2 concluída em 17/11/2026.** Fora dela por decisão: pseudo-estéreo, reverb e dither (Fase 4, opcionais); pitch/tempo (impossível com o SDK).
-- [x] Player do Spotron voltou a tocar: a causa dos pulos era o Widevine atualizado pelo Edge (ver Riscos), não limite de taxa.
+- [x] Player do Sintron voltou a tocar: a causa dos pulos era o Widevine atualizado pelo Edge (ver Riscos), não limite de taxa.
 
 ### Efeitos de DSP (paridade com o Neutron)
 
@@ -378,7 +378,7 @@ Ainda não testado:
 - [ ] Tocar a partir da busca (usa o mesmo comando das curtidas), botão lateral do mouse, teclado na curva do EQ.
 - [ ] Volta para a tela de entrada quando o login vence (6 meses).
 
-RAM (release, tocando): **378 MB privados** = `spotron.exe` 9 + WebView2 da UI 151 + Edge do player 213 + CamillaDSP 5. Antes do corte abaixo eram 477 MB. Meta de 250 MB não atingida.
+RAM (release, tocando): **378 MB privados** = `sintron.exe` 9 + WebView2 da UI 151 + Edge do player 213 + CamillaDSP 5. Antes do corte abaixo eram 477 MB. Meta de 250 MB não atingida.
 
 Corte na UI (`spikes/fase0/sdk/ui_ram_bench.py`, percorrendo as telas sem tocar):
 
@@ -438,10 +438,12 @@ Limites da Web API lidos na documentação em 23/12/2026 (nível "Personal", ant
 | 2026-11-17 | **Spike B aprovado; Fase 0 concluída.** `chunksize` 1024 / `target_level` 1024; WebSocket 0,1–1,5 ms; 0 clipping; troca de saída transparente com `device: null`. RAM: CamillaDSP 5 MB, Edge 444 MB. | Medido em 10 min cronometrados com música, pause, troca de dispositivo e de saída. |
 | 2026-11-17 | Edge do player com `--disable-gpu`, serviços extras desligados e `--disable-site-isolation-trials`. | 403 → 213 MB. A GPU sozinha era 161 MB (a janela não tem vídeo). Sem isolamento é aceitável porque o perfil só abre a página local com o iframe do Spotify. |
 | 2026-11-17 | **Fase 1 concluída.** Edge do player fora da tela + flags anti-oclusão; Job Object (KILL_ON_JOB_CLOSE) prende o Edge ao app; controle da reprodução pela Web API com `device_id`. RAM total 373 MB. | Sem as flags anti-oclusão o SDK não toca com a janela fora da tela. |
+| 2026-12-23 | **O app passa a se chamar Sintron** (antes Spotron). | As regras de desenvolvedor do Spotify (VI.2) pedem nome que não comece com "Spot" nem se confunda com Spotify. "Equalify" (já é um equalizador para Spotify) e "Neutrify" (lembra o Neutron) foram descartados. `config::migrate_from_spotron` leva login, presets e perfil para as pastas novas. |
+| 2026-12-23 | Letras: só um botão que abre a tela de letra do Spotify no navegador. | A LRCLIB tinha letra sincronizada para as 5 músicas testadas, mas a regra III.5 proíbe integrar letras de outro serviço. |
 | 2026-12-23 | **Soloist (player oficial sem janela) em espera; o Edge continua.** Spike em `spikes/soloist/`, versão 2.1.1.8 no Windows. | Funcionou: toca direto no "CABLE Input" (`--audio-device`), sinal no CamillaDSP sem clipping nem avisos no log, ~40-45 MB contra 216 MB do Edge, play/pause pela Web API e play/pause/seek pelo WebSocket local. **Impedimento: qualidade presa em "high" (~160 kbps Vorbis)**, abaixo do AAC 256 do Edge; relatado em spotify/soloist#3 (aberta) por usuários de Linux, macOS e Windows, em alguns desde 17/12/2026. Lossless não aparece para esta conta. Não testado: voltar logado após reiniciar, atualização da build (vence em 90 dias). Reavaliar quando a issue for resolvida: `soloist_spike.py medir` mostra a qualidade. |
 | 2026-12-23 | Rever o visualizador antes da Fase 4. | A política de desenvolvedor vigente a partir de 07/01/2027 restringe analisar o conteúdo e sincronizá-lo com visuais; a FFT pode cair aí. EQ não é citado: segue zona cinzenta. |
 | 2026-11-17 | **Fase 2 concluída.** Volume do app = volume principal do CamillaDSP; efeitos do Neutron implementados (exceto os opcionais da Fase 4). RAM 395 MB. | Critérios testados pelo usuário; configs validadas pelo CamillaDSP. |
-| 2026-11-17 | Janela do Edge do player sem botão na barra de tarefas (WS_EX_TOOLWINDOW). | O usuário via dois ícones (Spotron + globo do Edge). |
+| 2026-11-17 | Janela do Edge do player sem botão na barra de tarefas (WS_EX_TOOLWINDOW). | O usuário via dois ícones (Sintron + globo do Edge). |
 | 2026-11-17 | VB-CABLE continua obrigatório. | O áudio é DRM e sai do Edge direto para um dispositivo: sem cabo não há onde inserir o DSP. Captura por processo tocaria o som em dobro; processar na página não funciona com EME; driver próprio exige assinatura. Facilitar depois: detectar o cabo e rotear o Edge sozinho (interface não documentada IAudioPolicyConfigFactory). |
 | 2026-11-17 | Efeitos do Neutron entram no plano (Fase 2, alguns na 4), incluindo o Ambiophonic R.A.C.E. pedido como "AmbioRace". Pitch/tempo fica fora. | Pedido do usuário. R.A.C.E. vira FIR truncado (o CamillaDSP não tem realimentação no pipeline). |
 | 2026-11-17 | Deezer (pleezer) considerado e deixado como alternativa. | O usuário prefere ficar no Spotify; o Deezer volta à mesa se o Spike A falhar sem plano B viável. |

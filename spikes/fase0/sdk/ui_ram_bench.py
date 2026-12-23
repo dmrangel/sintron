@@ -2,7 +2,7 @@
 
     ..\\.venv\\Scripts\\python.exe ui_ram_bench.py [config ...]
 
-Abre o spotron.exe de release, percorre as telas (sem tocar música), mede e fecha pela janela.
+Abre o sintron.exe de release, percorre as telas (sem tocar música), mede e fecha pela janela.
 Usa a conta real: cada rodada faz ~7 chamadas de leitura à Web API.
 """
 import asyncio
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import websockets
 
-EXE = Path(__file__).resolve().parents[3] / "src-tauri" / "target" / "release" / "spotron.exe"
+EXE = Path(__file__).resolve().parents[3] / "src-tauri" / "target" / "release" / "sintron.exe"
 FEAT = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
 CONFIGS = {
     "base": "",
@@ -25,7 +25,7 @@ CONFIGS = {
     "sem-gpu+": f"--disable-gpu --disable-gpu-compositing --disable-extensions --disable-breakpad --js-flags=--max-old-space-size=128 {FEAT},Translate,SpareRendererForSitePerProcess",
 }
 MEM = r"""
-$p = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*dev.spotron.app*' }
+$p = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*dev.sintron.app*' }
 $r = foreach ($x in $p) { $g = Get-Process -Id $x.ProcessId -EA SilentlyContinue; if ($g) {
   $k = if ($x.CommandLine -match '--type=(\S+)') { $Matches[1] } else { 'browser' }
   if ($x.CommandLine -match '--utility-sub-type=(\S+)') { $k = $Matches[1].Split('.')[-1] }
@@ -64,9 +64,9 @@ async def drive():
 
 
 def close():
-    ps("Get-Process spotron -EA SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }")
+    ps("Get-Process sintron -EA SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }")
     for _ in range(30):
-        if ps("@(Get-Process spotron -EA SilentlyContinue).Count") == "0":
+        if ps("@(Get-Process sintron -EA SilentlyContinue).Count") == "0":
             return
         time.sleep(0.4)
 

@@ -27,7 +27,7 @@ import api  # noqa: E402
 
 PY = str(HERE.parent / ".venv" / "Scripts" / "python.exe")
 LOG = HERE / "spike_a.log"
-PROFILE_MARK = r"spotron-spike\edge"
+PROFILE_MARK = r"sintron-spike\edge"
 
 NO_GPU = "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer"
 LEAN = ("--disable-extensions --disable-sync --disable-default-apps --disable-breakpad "

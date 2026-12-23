@@ -1,4 +1,5 @@
 # Contexto
+Sintron (chamava Spotron até 23/12/2026; config::migrate_from_spotron move os dados antigos).
 Player Spotify para Windows: Tauri 2 (UI) + Spotify Web Playback SDK numa janela do Edge `--app`
 com perfil próprio + Web API (OAuth PKCE) + CamillaDSP (sidecar, capturando do VB-CABLE).
 Plano completo em PLANO.md. Fases 0 a 3 concluídas (23/12/2026).
@@ -34,6 +35,9 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - Nunca commitar Client ID secreto, tokens ou refresh tokens (o fluxo PKCE não usa client secret).
 
 # Ambiente
+- O app do Claude é empacotado (MSIX): o que um processo aberto por ele grava em %APPDATA% e %LOCALAPPDATA%
+  vai para `Packages\Claude_*\LocalCache`, invisível para o Sintron aberto pelo usuário. Abrir o app pelo
+  terminal do usuário (painel Terminal), não por Bash/PowerShell da sessão, para usar os dados reais.
 - Sessões na nuvem (Linux) não têm áudio, Windows, Widevine nem VB-CABLE: lá só se escreve e
   compila código. Os testes de áudio rodam na máquina Windows do usuário.
 - Na máquina do usuário: Rust 1.100 MSVC, Build Tools 2022, Python 3.14 (pip global quebrado ao

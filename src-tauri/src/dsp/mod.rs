@@ -2,7 +2,7 @@
 //! aplica o preset e toca na saída padrão. Controle por WebSocket (SetConfigJson, Get*).
 //!
 //! - O binário vem de src-tauri/binaries/camilladsp-x86_64-pc-windows-msvc.exe (externalBin do
-//!   Tauri, copiado para o lado do spotron.exe no build). SPOTRON_CAMILLADSP sobrescreve o caminho.
+//!   Tauri, copiado para o lado do sintron.exe no build). SINTRON_CAMILLADSP sobrescreve o caminho.
 //! - Preso a um Job Object (procjob.rs): fechar o app não deixa camilladsp.exe órfão.
 //! - Supervisor: se o processo cair (ex.: dispositivo removido), reinicia com espera crescente.
 
@@ -80,7 +80,7 @@ fn log_path() -> PathBuf {
 }
 
 fn binary() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("SPOTRON_CAMILLADSP") {
+    if let Some(p) = std::env::var_os("SINTRON_CAMILLADSP") {
         return Ok(PathBuf::from(p));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

@@ -1,4 +1,4 @@
-"""Spike do Soloist: sinal no CamillaDSP do Spotron, controle pela Web API e pelo WebSocket local."""
+"""Spike do Soloist: sinal no CamillaDSP do Sintron, controle pela Web API e pelo WebSocket local."""
 import asyncio
 import json
 import sys
@@ -10,7 +10,7 @@ import websockets
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "fase0" / "api"))
 import api  # noqa: E402
 
-NAME = "Spotron Soloist"
+NAME = "Sintron Soloist"
 
 
 async def camilla(*cmds):
@@ -27,7 +27,7 @@ async def main():
     try:
         print("CamillaDSP:", await camilla("GetState", "GetCaptureSignalRms", "GetCaptureRate", "GetClippedSamples"))
     except OSError:
-        print("CamillaDSP: Spotron fechado (sem DSP)")
+        print("CamillaDSP: Sintron fechado (sem DSP)")
     async with websockets.connect("ws://127.0.0.1:12350") as ws:
         events = []
 

@@ -25,10 +25,10 @@ Ordem: primeiro o Spike C (`login`), porque o Spike A usa o token que ele salva.
 No cmd, em `spikes\fase0\api`:
 
 ```
-python api.py login --client-id <CLIENT_ID>   (abre o navegador; salva Client ID e tokens em %APPDATA%\spotron-spike)
+python api.py login --client-id <CLIENT_ID>   (abre o navegador; salva Client ID e tokens em %APPDATA%\sintron-spike)
 python api.py test                            (testes só de leitura: /me, busca, playlists, curtidas, player)
 python api.py token                           (renova o access token; rodar antes do Spike A se passou 1 h)
-python api.py test --write                    (com o Spike A aberto: transfere para "Spotron Fase0" e põe 1 faixa na fila)
+python api.py test --write                    (com o Spike A aberto: transfere para "Sintron Fase0" e põe 1 faixa na fila)
 ```
 
 O `test` inclui de propósito uma busca com `limit=20` (deve falhar: o máximo é 10 desde fev/2026) e
@@ -40,11 +40,11 @@ Compilar (uma vez, ~7 min) e abrir, em `spikes\fase0\sdk`:
 
 ```
 cargo build --release --features custom-protocol
-target\release\spotron-fase0-sdk.exe
+target\release\sintron-fase0-sdk.exe
 ```
 
 A página testa o Widevine ao abrir. Depois: **1. Iniciar player** → **2. Transferir para cá**
-(ou escolher "Spotron Fase0" no celular). Tudo o que a página registra vai para `sdk\spike_a.log`.
+(ou escolher "Sintron Fase0" no celular). Tudo o que a página registra vai para `sdk\spike_a.log`.
 Deixar tocando 10 minutos, com troca de faixa e seek; o contador mostra o tempo tocando e os erros.
 
 Resultado (17/11/2026): o Widevine existe no WebView2 157, mas **o Spotify recusa a licença**

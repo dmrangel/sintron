@@ -5,7 +5,7 @@
     ..\\fase0\\.venv\\Scripts\\python.exe soloist_spike.py medir      estado, qualidade, RAM (com ele tocando)
 
 A chave é digitada direto no Soloist (`setup-api-key`, entrada oculta): este script não a lê, não a
-mostra e não a grava. Programa, chave, sessão e log ficam em %LOCALAPPDATA%\\Spotron\\soloist, fora do
+mostra e não a grava. Programa, chave, sessão e log ficam em %LOCALAPPDATA%\\Sintron\\soloist, fora do
 repositório. O Soloist não pode ser redistribuído: cada usuário baixa do Spotify.
 Opções conferidas na documentação (v2.1.0) em 23/12/2026.
 """
@@ -21,10 +21,10 @@ import zipfile
 from pathlib import Path
 
 URL = "https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip"
-BASE = Path(os.environ["LOCALAPPDATA"]) / "Spotron" / "soloist"
+BASE = Path(os.environ["LOCALAPPDATA"]) / "Sintron" / "soloist"
 BIN, DATA, CACHE, LOG = BASE / "bin", BASE / "data", BASE / "cache", BASE / "soloist.log"
 WS = "127.0.0.1:12350"
-NAME = "Spotron Soloist"
+NAME = "Sintron Soloist"
 CABLE = ("CABLE Input", "VB-Audio Virtual Cable")
 
 

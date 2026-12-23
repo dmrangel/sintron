@@ -35,7 +35,7 @@ async function login() {
 
 <template>
   <div class="mx-auto mt-16 max-w-lg rounded-app-lg bg-app-card p-6 shadow-lg">
-    <h1 class="mb-1 text-xl font-bold text-app-text-strong">Bem-vindo ao Spotron</h1>
+    <h1 class="mb-1 text-xl font-bold text-app-text-strong">Bem-vindo ao Sintron</h1>
 
     <template v-if="!status.client_id">
       <p class="mb-4 text-sm">

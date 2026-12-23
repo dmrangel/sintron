@@ -133,7 +133,7 @@ impl Spotify {
             }
             let q: std::collections::HashMap<_, _> = full.query_pairs().into_owned().collect();
             let ok = q.get("state") == Some(&state) && q.contains_key("code");
-            let msg = if ok { "Login concluído. Pode fechar esta aba e voltar ao Spotron." } else { "Login falhou. Volte ao Spotron e tente de novo." };
+            let msg = if ok { "Login concluído. Pode fechar esta aba e voltar ao Sintron." } else { "Login falhou. Volte ao Sintron e tente de novo." };
             let html = format!("<!doctype html><meta charset=utf-8><p style=\"font:16px system-ui\">{msg}</p>");
             let header = tiny_http::Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
             let _ = req.respond(tiny_http::Response::from_string(html).with_header(header));

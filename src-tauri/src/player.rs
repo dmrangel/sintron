@@ -4,7 +4,7 @@
 //! - Servidor local (127.0.0.1:PLAYER_PORT): serve a página do player, entrega o token (/token) e
 //!   recebe o estado do SDK (/state) e logs (/log), repassados à UI como eventos Tauri.
 //! - Edge: flags validadas no ram_bench.py (403 -> ~213 MB), preso a um Job Object (procjob.rs):
-//!   ao fechar (ou travar) o Spotron, o Edge do player morre junto.
+//!   ao fechar (ou travar) o Sintron, o Edge do player morre junto.
 
 use crate::config;
 use crate::AppState;
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const PLAYER_PORT: u16 = 8891;
-// O nome do dispositivo ("Spotron") fica na página do player.
+// O nome do dispositivo ("Sintron") fica na página do player.
 const PAGE: &str = include_str!("../player/player.html");
 
 const EDGE_FLAGS: &[&str] = &[
@@ -128,8 +128,8 @@ pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
     cmd.arg(format!("--app=http://127.0.0.1:{PLAYER_PORT}/"))
         .arg(format!("--user-data-dir={}", profile.display()))
         .args(EDGE_FLAGS);
-    // Diagnóstico: SPOTRON_EDGE_DEBUG=1 liga o DevTools em 9223 (spikes/fase0/sdk/cdp_watch.py 9223).
-    if std::env::var_os("SPOTRON_EDGE_DEBUG").is_some() {
+    // Diagnóstico: SINTRON_EDGE_DEBUG=1 liga o DevTools em 9223 (spikes/fase0/sdk/cdp_watch.py 9223).
+    if std::env::var_os("SINTRON_EDGE_DEBUG").is_some() {
         cmd.arg("--remote-debugging-port=9223");
     }
     let edge = Edge::spawn(&mut cmd).map_err(|e| format!("não abri o Edge: {e}"))?;
@@ -164,7 +164,7 @@ fn respond(req: tiny_http::Request, code: u16, body: impl Into<Vec<u8>>, ctype: 
 /// Sobe o servidor local do player numa thread própria.
 pub fn start_server(app: AppHandle) -> Result<(), String> {
     let server = tiny_http::Server::http(("127.0.0.1", PLAYER_PORT))
-        .map_err(|e| format!("porta {PLAYER_PORT} ocupada: outro Spotron aberto? ({e})"))?;
+        .map_err(|e| format!("porta {PLAYER_PORT} ocupada: outro Sintron aberto? ({e})"))?;
     let server = Arc::new(server);
     std::thread::spawn(move || {
         for mut req in server.incoming_requests() {

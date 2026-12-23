@@ -1,5 +1,5 @@
 [package]
-name = "spotron-fase0-sdk"
+name = "sintron-fase0-sdk"
 version = "0.0.0"
 description = "Fase 0 / Spike A: Spotify Web Playback SDK dentro do WebView2 (Tauri 2)"
 edition = "2021"

@@ -103,7 +103,7 @@ async function logout() {
       <div class="flex min-h-0 flex-1">
         <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
           <div class="mb-3 flex items-center justify-between px-2">
-            <span class="flex items-center gap-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Spotron</span>
+            <span class="flex items-center gap-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
             <button class="rounded-app-sm p-1 hover:bg-app-card disabled:opacity-30" title="Voltar (Alt+←)" aria-label="Voltar" :disabled="nav.stack.length < 2" @click="back">
               <Icon name="back" />
             </button>
@@ -127,7 +127,7 @@ async function logout() {
           <button
             v-if="ready && !player.state?.active"
             class="mt-1 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised"
-            @click="attempt(api.transferHere, 'Reprodução trazida para o Spotron')"
+            @click="attempt(api.transferHere, 'Reprodução trazida para o Sintron')"
           >
             Trazer a reprodução para cá
           </button>

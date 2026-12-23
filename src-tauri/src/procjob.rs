@@ -1,4 +1,4 @@
-//! Processos filhos presos a um Job Object com KILL_ON_JOB_CLOSE: se o Spotron fechar ou travar,
+//! Processos filhos presos a um Job Object com KILL_ON_JOB_CLOSE: se o Sintron fechar ou travar,
 //! o Windows mata o Edge do player e o CamillaDSP junto (nada fica órfão).
 
 use std::process::{Child, Command};

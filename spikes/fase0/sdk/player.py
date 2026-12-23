@@ -1,8 +1,8 @@
-"""Fase 0 / Spike A, plano B: abre o player "Spotron Fase0" (Chrome em modo app) de uma vez.
+"""Fase 0 / Spike A, plano B: abre o player "Sintron Fase0" (Chrome em modo app) de uma vez.
 
 Sobe o servidor local (página + token, ver browser_serve.py) numa thread e abre o Chrome em
 --app com perfil próprio. O servidor vive enquanto a janela do Chrome estiver aberta, então a
-reprodução pode ir para o app oficial e voltar para o "Spotron Fase0" quantas vezes for preciso.
+reprodução pode ir para o app oficial e voltar para o "Sintron Fase0" quantas vezes for preciso.
 
     ..\\.venv\\Scripts\\python.exe player.py            (Edge: padrão, existe em todo Windows)
     ..\\.venv\\Scripts\\python.exe player.py --chrome   (Chrome, para comparar)
@@ -40,11 +40,11 @@ def main():
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--extra", default="", help="flags extras do navegador, separadas por espaço (benchmark de RAM)")
     ap.add_argument("--no-optimize", action="store_true", help="sem as flags de economia de RAM")
-    ap.add_argument("--profile", help="pasta de perfil do navegador (padrão: %%LOCALAPPDATA%%\\spotron-spike\\<navegador>)")
+    ap.add_argument("--profile", help="pasta de perfil do navegador (padrão: %%LOCALAPPDATA%%\\sintron-spike\\<navegador>)")
     args = ap.parse_args()
 
     name = "chrome" if args.chrome else "edge"
-    profile = Path(args.profile) if args.profile else Path(os.environ["LOCALAPPDATA"]) / "spotron-spike" / name
+    profile = Path(args.profile) if args.profile else Path(os.environ["LOCALAPPDATA"]) / "sintron-spike" / name
     url = f"http://127.0.0.1:{browser_serve.PORT}/"
 
     try:

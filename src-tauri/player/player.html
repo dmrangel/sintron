@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Spotron player</title>
+<title>Sintron player</title>
 <style>
   /* Janela fora da tela; não é UI do usuário. */
   body { margin: 0; padding: 12px; font: 12px/1.4 Consolas, monospace; background: #000; color: #888; }
@@ -11,9 +11,9 @@
 <body>
 <div id="status">iniciando...</div>
 <script>
-// Página do Web Playback SDK servida pelo backend do Spotron (src-tauri/src/player.rs).
+// Página do Web Playback SDK servida pelo backend do Sintron (src-tauri/src/player.rs).
 // GET /token: access token (renovado pelo backend). POST /state: estado para a UI. POST /log: log.
-const DEVICE_NAME = "Spotron";
+const DEVICE_NAME = "Sintron";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let player = null, deviceId = null, lastState = null, reconnecting = false;
 

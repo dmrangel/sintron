@@ -1,4 +1,4 @@
-"""Gera icon.svg e icon.ico do Spotron (desenho próprio, a partir de um esboço do dono do projeto).
+"""Gera icon.svg e icon.ico do Sintron (desenho próprio, a partir de um esboço do dono do projeto).
 
     python src-tauri/icons/gerar.py        (na raiz do repositório; usa `npx tauri icon`)
 

@@ -1,5 +1,5 @@
 [package]
-name = "spotron"
+name = "sintron"
 version = "0.1.0"
 description = "Player Spotify para Windows com DSP (CamillaDSP) e UI própria"
 edition = "2021"
