@@ -424,7 +424,8 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 | Válvula, fita, transformador, filtros de DAC, restauradores, auto-gain, 432 Hz | Masterização |
 | Loudness, balanço, inversão de fase | Já existiam |
 | Velocidade | **Não**: o som chega ao vivo, não há como adiantá-lo. Só o tom muda |
-| AutoMix, visualizador | **Não**: regras do Spotify e decisão do usuário |
+| AutoMix | **Não**: regras do Spotify |
+| Visualizador | Feito depois, a pedido do usuário (abaixo) |
 
 - [x] Som de verdade pelo cabo até a saída (`som_de_verdade`): 0 falhas em 20 s, também depois de reabrir a saída.
 - [x] Primeiro efeito ligado com o app aberto (`efeito_ao_vivo`).
@@ -434,6 +435,17 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 - [x] Os mesmos ajustes com áudio de verdade (`som_de_verdade`, `efeito_ao_vivo`): sem falhas em 23/12/2026. Falta a escuta do usuário e do amigo.
 - [ ] RAM no modo Premium com os efeitos ligados.
 - [ ] Escuta de cada efeito pelo usuário.
+
+**Visualizador e tema adaptativo (23/12/2026):**
+
+- Janelinha na parte inferior esquerda, com seta para expandir (Esc ou a seta diminui). Cenas: Reator, Buraco negro, Horizonte e Núcleo, pelas quatro imagens de referência do usuário (as cinco primeiras, em canvas 2D, foram descartadas). Usam as cores do tema do app ou, com o tema adaptativo, as da capa.
+- Desenho em WebGL2 (`light.ts`): em canvas 2D as cenas novas ficavam em 9 a 19 quadros/s em 1280×664. Sem aceleração de vídeo, a janelinha avisa.
+- O botão EQ e a troca de tela diminuem o visualizador expandido.
+- `vis.rs` escuta o cabo à parte do caminho do som e manda 30 quadros/s (60 expandido). Para com a janela na bandeja, minimizada, 3 s de silêncio ou a opção desligada.
+- Tema adaptativo (Configurações, desligado por padrão): cor da capa sobre o tema escolhido, com a mesma luminosidade de cada superfície para manter o contraste.
+- [x] Cálculo do espectro: 0,3 ms por quadro. Desenho em 1280×664 no Edge sem janela, vídeo Intel UHD: 77 a 115 quadros/s conforme a cena, 0,5 a 2 ms de JavaScript por quadro.
+- [x] Escuta junto com o caminho do som (`escuta_o_cabo` com `som_de_verdade`): tom de 100 Hz nas faixas certas, 0 falhas no som.
+- [ ] Com música de verdade no aplicativo, e RAM medida.
 
 ## Riscos conhecidos
 
@@ -484,7 +496,8 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 | 2026-12-23 | **Menos pedidos à Web API**: a lista de curtidas fica guardada (`localStorage`) e só a primeira página é lida ao abrir; o 429 pausa o endpoint até o `Retry-After`. | A cota do Spotify acabou (`QUOTA_EXCEEDED`). O app relia todas as curtidas a cada abertura. O tamanho da cota não é publicado. |
 | 2026-12-23 | **O Sintron escolhe a saída do CamillaDSP** (`dsp/output.rs`) e há um menu de saídas no ícone de volume. | O fone foi desconectado e reconectado e o som ficou nos alto-falantes: o CamillaDSP reiniciou na saída que restava e só resolve `device: null` ao abrir. Isso corrige a conclusão do Spike B. Troca ao vivo por `SetConfigJson` testada entre fones, HDMI e alto-falantes, sem cair. |
 | 2026-12-23 | **Fase 4 implementada.** RAM tocando: 371 MB privados (Edge 210, interface 134, app 12, CamillaDSP 5), contra 395 MB na Fase 2. | `player_window_test.py` passou nos três modos, com o Windows mostrando a sessão `sintron.exe`. Perfil novo, medido poucos segundos após abrir. Atalhos globais e abertura com o Windows: a conferir pelo usuário. |
-| 2026-12-23 | **Visualizador fora do plano.** Do Spotifast (egui, librespot/Soloist) aproveitamos só teclas de mídia, bandeja, atalhos e abrir com o Windows. | O usuário não quer: "pra mim o Spotify é app de SOM". A política do Spotify também proíbe analisar o conteúdo e sincronizá-lo com visuais. Rádio e mixes dependem de consultas internas; Sonos e Chromecast tocariam sem o DSP. |
+| 2026-12-23 | **Visualizador entra, a pedido do usuário**, com o risco avisado. | A política do Spotify não cita visualizadores, mas proíbe sincronizar gravações com conteúdo visual (III.6) e analisar o conteúdo (III.13), sem exceção para uso pessoal. Usar as cores da capa no fundo é permitido pelas diretrizes de design. |
+| 2026-12-23 | ~~Visualizador fora do plano.~~ Do Spotifast (egui, librespot/Soloist) aproveitamos só teclas de mídia, bandeja, atalhos e abrir com o Windows. | O usuário não quer: "pra mim o Spotify é app de SOM". A política do Spotify também proíbe analisar o conteúdo e sincronizá-lo com visuais. Rádio e mixes dependem de consultas internas; Sonos e Chromecast tocariam sem o DSP. |
 | 2026-12-23 | ~~Rever o visualizador antes da Fase 4.~~ | A política de desenvolvedor vigente a partir de 07/01/2027 restringe analisar o conteúdo e sincronizá-lo com visuais; a FFT pode cair aí. EQ não é citado: segue zona cinzenta. |
 | 2026-11-17 | **Fase 2 concluída.** Volume do app = volume principal do CamillaDSP; efeitos do Neutron implementados (exceto os opcionais da Fase 4). RAM 395 MB. | Critérios testados pelo usuário; configs validadas pelo CamillaDSP. |
 | 2026-11-17 | Janela do Edge do player sem botão na barra de tarefas (WS_EX_TOOLWINDOW). | O usuário via dois ícones (Sintron + globo do Edge). |

@@ -18,6 +18,8 @@
   --color-app-accent-soft: var(--app-accent-soft);
   --color-app-on-accent: var(--app-on-accent);
   --color-app-danger: var(--app-danger);
+  --color-app-vis-bg: var(--app-vis-bg);
+  --color-app-vis-b: var(--app-vis-b);
   --radius-app-sm: var(--app-radius-sm);
   --radius-app: var(--app-radius);
   --radius-app-lg: var(--app-radius-lg);

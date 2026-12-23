@@ -6,6 +6,8 @@ import Icon from "./components/Icon.vue";
 import PlayerBar from "./components/PlayerBar.vue";
 import ProfileMenu from "./components/ProfileMenu.vue";
 import SetupCard from "./components/SetupCard.vue";
+import VisualizerPanel from "./components/VisualizerPanel.vue";
+import { startAdaptive } from "./adaptive";
 import { copyNotice } from "./copies";
 import { recording } from "./desktop";
 import { attempt, back, forget, go, loadProfile, nav, notify, profile, routeKey, toast, type Route } from "./library";
@@ -18,6 +20,7 @@ import QueuePage from "./pages/QueuePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
 import SettingsPage from "./pages/SettingsPage.vue";
 import { api, player, startListening, type Status } from "./player";
+import { expanded, shown } from "./visualizer";
 
 const status = ref<Status | null>(null);
 const relogging = ref(false);
@@ -56,6 +59,7 @@ function onKey(e: KeyboardEvent) {
   const typing = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|number)$/.test(el.type));
   if (e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    expanded.value = false;
     go({ name: "search" });
   } else if (e.altKey && e.key === "ArrowLeft") {
     e.preventDefault();
@@ -71,13 +75,16 @@ function onKey(e: KeyboardEvent) {
 // Botão "voltar" do mouse.
 const onMouse = (e: MouseEvent) => e.button === 3 && back();
 
+let stopAdaptive = () => {};
 onMounted(async () => {
   startListening();
+  stopAdaptive = startAdaptive();
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("mouseup", onMouse);
   await refresh();
 });
 onUnmounted(() => {
+  stopAdaptive();
   window.removeEventListener("keydown", onKey, true);
   window.removeEventListener("mouseup", onMouse);
 });
@@ -122,27 +129,29 @@ async function logout() {
 
     <template v-else>
       <div class="flex min-h-0 flex-1">
-        <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
-          <span class="mb-3 flex items-center gap-2 px-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
+        <aside class="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-app-border bg-app-panel p-3">
+          <span class="mb-3 flex shrink-0 items-center gap-2 px-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
           <button
             v-for="l in appMode ? APP_LINKS : LINKS"
             :key="l.label"
-            class="flex items-center gap-3 rounded-app px-3 py-2 text-left font-medium"
+            class="flex shrink-0 items-center gap-3 rounded-app px-3 py-2 text-left font-medium"
             :class="route.name === l.r.name ? 'bg-app-accent-soft text-app-accent' : 'text-app-text hover:bg-app-card'"
             @click="go(l.r)"
           >
             <Icon :name="l.icon" /> {{ l.label }}
           </button>
-          <div class="mt-auto flex items-center gap-2 px-2 text-xs text-app-text-muted">
+          <div class="mt-auto" />
+          <VisualizerPanel v-if="shown" />
+          <div class="mt-1 flex shrink-0 items-center gap-2 px-2 text-xs text-app-text-muted">
             <span class="h-2 w-2 rounded-full" :class="ready ? 'bg-app-accent' : 'bg-app-danger'" />
             {{ appMode ? (ready ? "Spotify aberto" : "Abra o aplicativo do Spotify") : ready ? "Player conectado" : "Conectando o player…" }}
           </div>
-          <button v-if="appMode" class="mt-1 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised" @click="leaveAppMode">
+          <button v-if="appMode" class="mt-1 shrink-0 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised" @click="leaveAppMode">
             Entrar com Premium
           </button>
           <button
             v-if="!appMode && ready && !player.state?.active"
-            class="mt-1 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised"
+            class="mt-1 shrink-0 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised"
             @click="attempt(api.transferHere, 'Reprodução trazida para o Sintron')"
           >
             Trazer a reprodução para cá
@@ -192,7 +201,7 @@ async function logout() {
     <div
       v-if="toast"
       role="status"
-      class="fixed bottom-28 left-1/2 max-w-lg -translate-x-1/2 rounded-app border border-app-border bg-app-card-raised px-4 py-2 text-sm shadow-lg"
+      class="fixed bottom-28 left-1/2 z-40 max-w-lg -translate-x-1/2 rounded-app border border-app-border bg-app-card-raised px-4 py-2 text-sm shadow-lg"
       :class="toast.error ? 'text-app-danger' : 'text-app-text-strong'"
     >
       {{ toast.text }}

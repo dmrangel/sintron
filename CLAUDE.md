@@ -15,7 +15,9 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca; --midia toca ~10 s de música).
   Antes de cada commit: `npm test`, `npm run typecheck` e `cargo test`.
 - Nunca implementar download, cache offline ou gravação de faixas. A captura do VB-CABLE é só
-  para o DSP; nada de áudio vai para disco. Sem visualizador (decisão do usuário e regra do Spotify).
+  para o DSP; nada de áudio vai para disco.
+- Visualizador (vis.rs, visualizer.ts, light.ts em WebGL2): pedido do usuário em 23/12/2026, que antes não queria. A política do Spotify (III.6 e
+  III.13) provavelmente o proíbe: manter opcional, só em memória, e nunca animar, borrar ou cobrir a capa. Tirar cores dela pode.
 - O librespot foi descartado (o Spotify recusa a chave de áudio desta conta, librespot#1649).
   Não reintroduzir sem evidência nova. Registro em spikes/arquivo/librespot/.
 - Antes de usar qualquer endpoint da Web API, recurso do SDK ou config do CamillaDSP, conferir a

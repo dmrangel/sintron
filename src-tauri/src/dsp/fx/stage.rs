@@ -103,6 +103,11 @@ impl Drop for Event {
 
 /// Ok = o CamillaDSP fechou; Err = a captura falhou.
 fn capture(out: &mut impl Write, work: &mut Work, device: &str, rate: u32) -> windows::core::Result<()> {
+    listen(device, rate, |samples| work.send(out, samples).is_ok())
+}
+
+/// Entrega o som de `device` (estéreo intercalado) a cada pacote, até `on` devolver false. Também usado por vis.rs.
+pub fn listen(device: &str, rate: u32, mut on: impl FnMut(&[f32]) -> bool) -> windows::core::Result<()> {
     unsafe {
         let d = crate::dsp::output::find(eCapture, device)?;
         let client: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
@@ -145,10 +150,10 @@ fn capture(out: &mut impl Write, work: &mut Work, device: &str, rate: u32) -> wi
                 samples.resize((fed.elapsed().as_secs_f64().min(0.2) * rate as f64) as usize * 2, 0.0);
             }
             fed = Instant::now();
-            if work.send(out, &samples).is_err() {
+            if !on(&samples) {
                 return Ok(());
             }
-            // O CamillaDSP parou de ler (troca de saída): joga fora o que juntou, para o som não atrasar.
+            // Quem recebe parou (o CamillaDSP, na troca de saída): joga fora o que juntou, para o som não atrasar.
             if fed.elapsed() > Duration::from_millis(100) {
                 while input.GetNextPacketSize()? > 0 {
                     let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);

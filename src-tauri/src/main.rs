@@ -12,6 +12,7 @@ mod player;
 mod procjob;
 mod route;
 mod spotify;
+mod vis;
 
 use std::sync::Mutex;
 
@@ -23,6 +24,7 @@ pub struct AppState {
     pub device_id: Mutex<Option<String>>,
     pub edge: Mutex<Option<player::Edge>>,
     pub desktop: desktop::Desktop,
+    pub vis: vis::Vis,
 }
 
 impl AppState {
@@ -40,6 +42,7 @@ fn main() {
         device_id: Mutex::new(None),
         edge: Mutex::new(None),
         desktop: Default::default(),
+        vis: Default::default(),
     };
 
     tauri::Builder::default()
@@ -128,6 +131,7 @@ fn main() {
             dsp_commands::preset_load,
             dsp_commands::preset_delete,
             dsp_commands::open_volume_mixer,
+            vis::visualizer,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Sintron")
