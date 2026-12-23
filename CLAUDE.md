@@ -26,9 +26,9 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   (o Spotify não aceita `localhost`).
 - Áudio: o msedge.exe do player toca no "CABLE Input (VB-Audio Virtual Cable)" (preferência por
   executável no Mixer de volume); o CamillaDSP captura "CABLE Output" via WASAPI shared com
-  enable_rate_adjust + AsyncSinc e toca na saída padrão (`device: null`, que acompanha a troca de
-  saída sozinho). Valores validados: chunksize 1024, target_level 1024 (spikes/fase0/vbcable.yml).
-  WASAPI shared exige samplerate igual ao formato padrão de cada dispositivo (hoje 48000 Hz).
+  enable_rate_adjust + AsyncSinc. Ele só resolve a saída ao abrir (`device: null` não acompanha fone que sai e
+  volta): dsp/output.rs vigia as saídas e manda o nome e a taxa da certa. Valores validados: chunksize 1024, target_level 1024 (spikes/fase0/vbcable.yml).
+  WASAPI shared exige samplerate igual ao formato padrão de cada dispositivo (cabo 48000 Hz; o da saída é lido na hora).
 - Toolchain Rust: MSVC. Shell para pipes binários: cmd ou PowerShell 7+, nunca PowerShell 5.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.

@@ -10,6 +10,7 @@ const paths: Record<string, string> = {
   eq: "M6 4v7M6 15v5M12 4v3M12 11v9M18 4v9M18 17v3M4 13h4M10 9h4M16 15h4",
   gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   back: "M20 12H4M11 5l-7 7 7 7",
+  check: "M5 12.5l5 5 9-10",
   chevron: "M6 9l6 6 6-6",
   grip: "M5 9h14M5 15h14",
   logout: "M10 4H5v16h5M15 8l4 4-4 4M19 12H10",

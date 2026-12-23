@@ -5,6 +5,7 @@ import { back, checkLikes, go, lib, nav } from "../library";
 import { api, currentSong, fmtTime, player, positionAt, previous } from "../player";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
+import OutputMenu from "./OutputMenu.vue";
 
 const emit = defineEmits<{ error: [msg: string] }>();
 
@@ -151,7 +152,7 @@ function onSeekChange() {
       >
         <Icon name="lyrics" />
       </button>
-      <Icon name="volume" />
+      <OutputMenu />
       <input
         v-model.number="volume"
         type="range"

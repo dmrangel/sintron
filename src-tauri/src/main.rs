@@ -115,6 +115,8 @@ fn main() {
             dsp_commands::dsp_set_enabled,
             dsp_commands::dsp_status,
             dsp_commands::dsp_set_volume,
+            dsp_commands::audio_outputs,
+            dsp_commands::set_audio_output,
             dsp_commands::autoeq_parse,
             dsp_commands::race_info,
             dsp_commands::preset_list,

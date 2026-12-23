@@ -1,5 +1,5 @@
 //! CamillaDSP 4.1.3 como sidecar: captura o "CABLE Output" (para onde o Edge do player toca),
-//! aplica o preset e toca na saída padrão. Controle por WebSocket (SetConfigJson, Get*).
+//! aplica o preset e toca na saída escolhida ou na padrão do Windows (output.rs). Controle por WebSocket (SetConfigJson, Get*).
 //!
 //! - O binário vem de src-tauri/binaries/camilladsp-x86_64-pc-windows-msvc.exe (externalBin do
 //!   Tauri, copiado para o lado do sintron.exe no build). SINTRON_CAMILLADSP sobrescreve o caminho.
@@ -7,6 +7,7 @@
 //! - Supervisor: se o processo cair (ex.: dispositivo removido), reinicia com espera crescente.
 
 pub mod extras;
+pub mod output;
 pub mod preset;
 pub mod spatial;
 
@@ -47,6 +48,8 @@ impl Default for DspSettings {
 
 pub struct Dsp {
     pub settings: Mutex<DspSettings>,
+    /// Saída em uso e a taxa dela.
+    output: Mutex<Option<(String, u32)>>,
     proc: Mutex<Option<Managed>>,
     shutting_down: AtomicBool,
     pub last_error: Mutex<Option<String>>,
@@ -94,12 +97,35 @@ impl Dsp {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        Self { settings: Mutex::new(settings), proc: Mutex::new(None), shutting_down: AtomicBool::new(false), last_error: Mutex::new(None) }
+        Self { settings: Mutex::new(settings), output: Mutex::new(None), proc: Mutex::new(None), shutting_down: AtomicBool::new(false), last_error: Mutex::new(None) }
     }
 
     fn camilla_config(&self) -> Value {
         let s = self.settings.lock().unwrap();
-        preset::to_camilla(&s.preset, &s.devices, s.enabled)
+        preset::to_camilla(&s.preset, &on_output(&s.devices, self.output.lock().unwrap().as_ref()), s.enabled)
+    }
+
+    pub fn current_output(&self) -> Option<String> {
+        self.output.lock().unwrap().as_ref().map(|(n, _)| n.clone())
+    }
+
+    /// Confere onde o som deve sair agora. Devolve true se mudou (fone que saiu ou voltou, outra padrão…).
+    /// `check_rate`: relê a taxa mesmo na mesma saída (mudar o formato no Windows derruba o CamillaDSP).
+    pub fn refresh_output(&self, check_rate: bool) -> bool {
+        // Falha ao listar não é "sem saída": fica como está.
+        let Ok(outputs) = output::list() else { return false };
+        let chosen = self.settings.lock().unwrap().devices.playback_device.clone();
+        let Some(name) = output::pick(chosen.as_deref(), &outputs) else { return false };
+        if !check_rate && self.current_output().as_deref() == Some(name) {
+            return false;
+        }
+        // Aparelho ainda chegando: tenta na próxima volta.
+        let Some(rate) = output::rate(name) else { return false };
+        let now = Some((name.to_owned(), rate));
+        let mut output = self.output.lock().unwrap();
+        let moved = *output != now;
+        *output = now;
+        moved
     }
 
     fn save_settings(&self) -> Result<(), String> {
@@ -203,6 +229,16 @@ impl Dsp {
     }
 }
 
+/// A saída em uso no lugar da escolhida, com a taxa dela.
+fn on_output(devices: &Devices, output: Option<&(String, u32)>) -> Devices {
+    let mut d = devices.clone();
+    d.playback_device = output.map(|(name, _)| name.clone());
+    if let Some((_, rate)) = output {
+        d.samplerate = *rate;
+    }
+    d
+}
+
 fn log_tail() -> String {
     let text = std::fs::read_to_string(log_path()).unwrap_or_default();
     text.lines().rev().find(|l| l.contains("ERROR") || l.contains("WARN")).unwrap_or("").chars().take(300).collect()
@@ -219,13 +255,26 @@ pub fn start(app: AppHandle) {
                 return;
             }
             let running = dsp.proc.lock().unwrap().as_mut().is_some_and(|p| p.running());
+            let moved = dsp.refresh_output(!running);
+            if moved {
+                let _ = app.emit("dsp-log", format!("som em: {}", dsp.current_output().unwrap_or_default()));
+                backoff = Duration::from_secs(2);
+                // Se ele caiu junto com a saída, o reinício abaixo já usa a nova.
+                if running {
+                    if let Err(e) = dsp.apply() {
+                        *dsp.last_error.lock().unwrap() = Some(e);
+                    }
+                }
+            }
             if !running {
                 let had_proc = dsp.proc.lock().unwrap().is_some();
                 if had_proc {
                     let msg = format!("CamillaDSP parou; reiniciando. {}", log_tail());
                     *dsp.last_error.lock().unwrap() = Some(msg.clone());
                     let _ = app.emit("dsp-log", msg);
-                    std::thread::sleep(backoff);
+                    if !moved {
+                        std::thread::sleep(backoff);
+                    }
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
                 match dsp.spawn() {
@@ -253,7 +302,16 @@ pub fn start(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::DspSettings;
+    use super::{on_output, preset, DspSettings};
+
+    /// A saída nova pode ter outra taxa (Bluetooth costuma ser 44100), e o WASAPI só aceita a dela.
+    #[test]
+    fn config_segue_a_saida_em_uso() {
+        let s = DspSettings::default();
+        let cfg = preset::to_camilla(&s.preset, &on_output(&s.devices, Some(&("Fones BT".into(), 44100))), true);
+        let d = &cfg["devices"];
+        assert_eq!((d["playback"]["device"].as_str(), d["samplerate"].as_u64(), d["capture_samplerate"].as_u64()), (Some("Fones BT"), Some(44100), Some(48000)));
+    }
 
     /// O equalizador é o propósito do app: numa instalação nova ele já vem ligado.
     #[test]

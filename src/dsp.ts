@@ -113,6 +113,13 @@ export interface DspStatus {
   error: string | null;
 }
 
+export interface AudioOutputs {
+  /** null = acompanhar a padrão do Windows. */
+  chosen: string | null;
+  current: string | null;
+  list: { name: string; default: boolean }[];
+}
+
 /** Comum à barra do player e à tela do equalizador. */
 export const dspState = reactive({ enabled: true, running: false, volume: 100 });
 
@@ -139,6 +146,8 @@ export const dsp = {
     }
   },
   setVolume: (percent: number) => invoke<void>("dsp_set_volume", { percent }),
+  outputs: () => invoke<AudioOutputs>("audio_outputs"),
+  setOutput: (name: string | null) => invoke<void>("set_audio_output", { name }),
   parseAutoeq: (name: string, text: string) => invoke<Correction>("autoeq_parse", { name, text }),
   raceInfo: (params: Ambiophonics) => invoke<RaceInfo>("race_info", { params }),
   presetList: () => invoke<string[]>("preset_list"),
