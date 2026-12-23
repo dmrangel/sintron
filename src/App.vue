@@ -31,8 +31,21 @@ const LINKS: { r: Route; icon: string; label: string }[] = [
   { r: { name: "queue" }, icon: "queue", label: "Fila" },
 ];
 
+const APP_LINKS: typeof LINKS = [
+  { r: { name: "eq" }, icon: "eq", label: "Equalizador" },
+  { r: { name: "settings" }, icon: "gear", label: "Configurações" },
+];
+
 async function refresh() {
   status.value = await api.status();
+  // Sem Premium não há biblioteca: o app abre no equalizador.
+  if (appMode.value && !APP_LINKS.some((l) => l.r.name === route.value.name)) nav.stack = [{ name: "eq" }];
+}
+async function leaveAppMode() {
+  if (!(await attempt(() => api.setAppMode(false)))) return;
+  player.state = null;
+  nav.stack = [{ name: "home" }];
+  await refresh();
 }
 
 function onKey(e: KeyboardEvent) {
@@ -70,13 +83,14 @@ onUnmounted(() => {
 });
 
 const ready = computed(() => player.state?.ready ?? !!status.value?.device_ready);
+const appMode = computed(() => !!status.value?.app_mode);
 const loggedIn = computed(() => !!status.value?.client_id && !!status.value?.logged_in);
 
 // O aviso é da tela que está aberta. "sync": antes de a nova tela começar a carregar.
 watch(route, () => (copyNotice.value = null), { flush: "sync" });
 const copyDate = computed(() => copyNotice.value && new Date(copyNotice.value.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }));
 
-watch(loggedIn, (on) => (on ? loadProfile() : (profile.value = null)));
+watch(() => loggedIn.value && !appMode.value, (on) => (on ? loadProfile() : (profile.value = null)));
 
 // Sessão vencida (6 meses): o backend já descartou o login; volta para a tela de entrada.
 watch(toast, (t) => t?.error && t.text.includes("sessão") && refresh());
@@ -104,14 +118,14 @@ async function logout() {
 
 <template>
   <div v-if="status" class="flex h-full flex-col">
-    <SetupCard v-if="!loggedIn" :status="status" @changed="refresh" />
+    <SetupCard v-if="!loggedIn && !appMode" :status="status" @changed="refresh" />
 
     <template v-else>
       <div class="flex min-h-0 flex-1">
         <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
           <span class="mb-3 flex items-center gap-2 px-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
           <button
-            v-for="l in LINKS"
+            v-for="l in appMode ? APP_LINKS : LINKS"
             :key="l.label"
             class="flex items-center gap-3 rounded-app px-3 py-2 text-left font-medium"
             :class="route.name === l.r.name ? 'bg-app-accent-soft text-app-accent' : 'text-app-text hover:bg-app-card'"
@@ -121,10 +135,13 @@ async function logout() {
           </button>
           <div class="mt-auto flex items-center gap-2 px-2 text-xs text-app-text-muted">
             <span class="h-2 w-2 rounded-full" :class="ready ? 'bg-app-accent' : 'bg-app-danger'" />
-            {{ ready ? "Player conectado" : "Conectando o player…" }}
+            {{ appMode ? (ready ? "Spotify aberto" : "Abra o aplicativo do Spotify") : ready ? "Player conectado" : "Conectando o player…" }}
           </div>
+          <button v-if="appMode" class="mt-1 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised" @click="leaveAppMode">
+            Entrar com Premium
+          </button>
           <button
-            v-if="ready && !player.state?.active"
+            v-if="!appMode && ready && !player.state?.active"
             class="mt-1 rounded-app bg-app-card px-2 py-1.5 text-xs text-app-text-strong hover:bg-app-card-raised"
             @click="attempt(api.transferHere, 'Reprodução trazida para o Sintron')"
           >
@@ -136,7 +153,7 @@ async function logout() {
         <!-- Fora da área que rola: continua à mão no meio de uma lista longa. -->
         <div class="flex items-center px-6 pt-3 pb-1">
           <button
-            v-if="route.name !== 'home'"
+            v-if="route.name !== 'home' && nav.stack.length > 1"
             class="flex h-8 w-8 items-center justify-center rounded-full bg-app-card text-app-text-strong hover:bg-app-card-raised"
             title="Voltar (Alt+←)"
             aria-label="Voltar"
@@ -144,7 +161,7 @@ async function logout() {
           >
             <Icon name="back" />
           </button>
-          <ProfileMenu class="ml-auto" @logout="logout" />
+          <ProfileMenu v-if="!appMode" class="ml-auto" @logout="logout" />
         </div>
         <main class="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-6" :key="routeKey(route) + version">
           <div v-if="status.needs_relogin" class="mb-4 flex items-center gap-3 rounded-app bg-app-accent-soft p-3 text-sm text-app-text-strong">

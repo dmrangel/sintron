@@ -410,6 +410,31 @@ O visualizador saiu do plano (ver Registro de decisões).
 
 ---
 
+### Fase 5: Efeitos do Vértice e modo sem Premium
+
+Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-gain → espaço → timbre → ambiência → restauradores → saturação → filtro de DAC → limiter com antecipação de 2 ms. Guardados em `effects` no preset.
+
+| Vértice | Sintron |
+|---|---|
+| 9 modos espaciais | Amplo, Sala 3D, Órbita 8D, Surround, Cinema, Holográfico; Crossfeed e R.A.C.E. já existiam |
+| EQ de 10 bandas, 5 bandas do CludesAmp | EQ paramétrico (já existia) e curvas prontas próprias |
+| Só Mid / só Side | Centro / Laterais (mixers do CamillaDSP) |
+| Volume até 600% | Pré-amplificação até +16 dB |
+| Graves, agudos, largura, clareza, exciter, Pultec, reverb | Timbre |
+| Válvula, fita, transformador, filtros de DAC, restauradores, auto-gain, 432 Hz | Masterização |
+| Loudness, balanço, inversão de fase | Já existiam |
+| Velocidade | **Não**: o som chega ao vivo, não há como adiantá-lo. Só o tom muda |
+| AutoMix, visualizador | **Não**: regras do Spotify e decisão do usuário |
+
+- [x] Som de verdade pelo cabo até a saída (`som_de_verdade`): 0 falhas em 20 s, também depois de reabrir a saída.
+- [x] Primeiro efeito ligado com o app aberto (`efeito_ao_vivo`).
+- [x] Modo sem Premium com o Spotify tocando pelo cabo: volume e equalizador confirmados pelo usuário em 23/12/2026.
+- [x] RAM no modo sem Premium, tocando, com os efeitos no caminho: **167 MB privados** = interface 150 + `sintron.exe` 11 + CamillaDSP 5 + conhost 1, sem contar o aplicativo do Spotify. Medida 80 s após abrir.
+- [x] Volume dos efeitos espaciais (queixa do amigo do usuário em 23/12/2026): o R.A.C.E. tocava 10,1 dB mais baixo que a música original (o do Vértice, 1 dB) e os ambientes, até 4 dB. O R.A.C.E. saiu dos FIR do CamillaDSP e roda ao vivo em `fx::Race`, com ganho que iguala o volume; os picos ficam com o limiter com antecipação, que agora mede o som já com equalizador e volume (`fx/limit.rs`, `Meter`) e guarda folga para as batidas seguintes.
+- [x] Os mesmos ajustes com áudio de verdade (`som_de_verdade`, `efeito_ao_vivo`): sem falhas em 23/12/2026. Falta a escuta do usuário e do amigo.
+- [ ] RAM no modo Premium com os efeitos ligados.
+- [ ] Escuta de cada efeito pelo usuário.
+
 ## Riscos conhecidos
 
 | Risco | Impacto | Mitigação |

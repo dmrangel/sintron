@@ -31,10 +31,17 @@ souvlaki = "0.9.3"
 [target.'cfg(windows)'.dependencies]
 # Saídas de áudio (COM). A mesma versão que o Tauri e o souvlaki já usam.
 windows = { version = "0.62", features = [
+  "Foundation_Collections",
+  "Media_Control",
+  "Storage_Streams",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Media_Audio",
+  "Win32_Security",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
   "Win32_System_Variant",
+  "Win32_System_WinRT",
   "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-sys = { version = "0.59", features = [
@@ -53,3 +60,7 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Os testes dos efeitos processam minutos de som; sem otimização levam quase um minuto.
+[profile.dev.package.sintron]
+opt-level = 1

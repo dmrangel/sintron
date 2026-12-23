@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use super::extras::{self, Channels, Loudness, Protection};
+use super::fx::Effects;
 use super::spatial::{self, Ambiophonics, Crossfeed};
 use serde_json::{json, Map, Value};
 
@@ -79,6 +80,16 @@ impl Default for Limiter {
     }
 }
 
+/// Onde o equalizador atua: nos dois canais, só no centro (voz, baixo) ou só nas laterais (ambiente).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EqTarget {
+    #[default]
+    Stereo,
+    Mid,
+    Side,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
     pub name: String,
@@ -86,6 +97,8 @@ pub struct Preset {
     pub preamp_db: f64,
     #[serde(default)]
     pub filters: Vec<Band>,
+    #[serde(default)]
+    pub eq_target: EqTarget,
     #[serde(default)]
     pub correction: Option<Correction>,
     #[serde(default)]
@@ -105,6 +118,9 @@ pub struct Preset {
     /// Loudness adaptativo (acompanha o volume do app).
     #[serde(default)]
     pub loudness: Loudness,
+    /// Efeitos que rodam antes do CamillaDSP (fx).
+    #[serde(default)]
+    pub effects: Effects,
     /// Efeitos ainda não implementados ficam guardados sem uso.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -116,6 +132,7 @@ impl Default for Preset {
             name: "Plano".into(),
             preamp_db: 0.0,
             filters: vec![],
+            eq_target: EqTarget::Stereo,
             correction: None,
             limiter: Limiter::default(),
             crossfeed: Crossfeed::default(),
@@ -123,6 +140,7 @@ impl Default for Preset {
             channels: Channels::default(),
             protection: Protection::default(),
             loudness: Loudness::default(),
+            effects: Effects::default(),
             extra: Map::new(),
         }
     }
@@ -139,6 +157,9 @@ pub struct Devices {
     pub chunksize: u32,
     pub target_level: u32,
     pub capture_device: String,
+    /// O som vem dos efeitos (fx::stage) pela entrada padrão, e não direto do cabo.
+    #[serde(skip)]
+    pub piped: bool,
     /// Saída escolhida pelo usuário; None = a padrão do Windows (ver output::pick).
     pub playback_device: Option<String>,
 }
@@ -155,6 +176,7 @@ impl Default for Devices {
             chunksize: 1024,
             target_level: 1024,
             capture_device: "CABLE Output (VB-Audio Virtual Cable)".into(),
+            piped: false,
             playback_device: None,
         }
     }
@@ -195,21 +217,38 @@ pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
                 names.push(n);
             }
         }
+        let ms = preset.eq_target != EqTarget::Stereo && preset.filters.iter().any(|b| b.enabled);
+        if ms {
+            // A correção do fone vale para os dois canais; só o EQ do usuário vai para o centro ou as laterais.
+            if !names.is_empty() {
+                pipeline.push(json!({ "type": "Filter", "channels": [0, 1], "names": std::mem::take(&mut names) }));
+            }
+            // L/R → centro/laterais (metade da soma, metade da diferença) e de volta.
+            for (name, g) in [("ms_in", 0.5), ("ms_out", 1.0)] {
+                let row = |dest: usize, right: f64| json!({ "dest": dest, "sources": [
+                    { "channel": 0, "gain": g, "scale": "linear" }, { "channel": 1, "gain": right, "scale": "linear" }] });
+                mixers.insert(name.into(), json!({ "channels": { "in": 2, "out": 2 }, "mapping": [row(0, g), row(1, -g)] }));
+            }
+            pipeline.push(json!({ "type": "Mixer", "name": "ms_in" }));
+        }
         for (i, b) in preset.filters.iter().enumerate().filter(|(_, b)| b.enabled) {
             let n = format!("eq_{i}");
             filters.insert(n.clone(), biquad(b));
             names.push(n);
         }
         if !names.is_empty() {
-            pipeline.push(json!({ "type": "Filter", "description": "EQ", "channels": [0, 1], "names": names }));
+            let channels = match preset.eq_target {
+                EqTarget::Mid if ms => json!([0]),
+                EqTarget::Side if ms => json!([1]),
+                _ => json!([0, 1]),
+            };
+            pipeline.push(json!({ "type": "Filter", "description": "EQ", "channels": channels, "names": names }));
         }
-        let space = if preset.ambiophonics.enabled {
-            Some(spatial::ambiophonics(&preset.ambiophonics, devices.samplerate as f64).0)
-        } else if preset.crossfeed.enabled {
-            Some(spatial::crossfeed(&preset.crossfeed))
-        } else {
-            None
-        };
+        if ms {
+            pipeline.push(json!({ "type": "Mixer", "name": "ms_out" }));
+        }
+        // O R.A.C.E. roda antes (fx).
+        let space = (preset.crossfeed.enabled && !preset.ambiophonics.enabled).then(|| spatial::crossfeed(&preset.crossfeed));
         if let Some(sp) = space {
             filters.extend(sp.filters);
             mixers.extend(sp.mixers);
@@ -243,6 +282,11 @@ pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
         pipeline.push(json!({ "type": "Filter", "channels": [0, 1], "names": [t] }));
     }
 
+    let capture = if devices.piped {
+        json!({ "type": "Stdin", "channels": 2, "format": "F32_LE" })
+    } else {
+        json!({ "type": "Wasapi", "channels": 2, "device": devices.capture_device, "format": "F32", "exclusive": false, "loopback": false })
+    };
     let mut cfg = json!({
         "title": format!("Sintron - {}", preset.name),
         "devices": {
@@ -256,7 +300,7 @@ pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
             "resampler": { "type": "AsyncSinc", "profile": "Balanced" },
             "silence_threshold": -100,
             "silence_timeout": 3.0,
-            "capture": { "type": "Wasapi", "channels": 2, "device": devices.capture_device, "format": "F32", "exclusive": false, "loopback": false },
+            "capture": capture,
             "playback": { "type": "Wasapi", "channels": 2, "device": devices.playback_device, "format": "F32", "exclusive": false },
         },
         "filters": filters,
@@ -352,6 +396,19 @@ mod tests {
         assert_eq!(off["pipeline"], json!([{ "type": "Filter", "channels": [0, 1], "names": ["limiter"] }]));
     }
 
+    #[test]
+    fn eq_so_no_centro_ou_nas_laterais() {
+        let mut p = Preset { preamp_db: -2.0, eq_target: EqTarget::Side, ..Preset::default() };
+        let steps = |p: &Preset| to_camilla(p, &Devices::default(), true)["pipeline"].as_array().unwrap().clone();
+        assert!(steps(&p).iter().all(|s| s["type"] != "Mixer"), "sem bandas não há o que converter");
+        p.filters.push(Band { kind: FilterType::Peaking, freq: 1000.0, gain_db: 3.0, q: 1.0, enabled: true });
+        let s = steps(&p);
+        assert_eq!((&s[0]["names"], &s[0]["channels"]), (&json!(["preamp"]), &json!([0, 1])));
+        assert_eq!((&s[1]["name"], &s[2]["channels"], &s[2]["names"], &s[3]["name"]), (&json!("ms_in"), &json!([1]), &json!(["eq_0"]), &json!("ms_out")));
+        p.eq_target = EqTarget::Mid;
+        assert_eq!(steps(&p)[2]["channels"], json!([0]));
+    }
+
     /// Valida as configs geradas com o próprio camilladsp.exe (`-c`), se o binário estiver presente.
     #[test]
     fn camilladsp_aceita() {
@@ -389,8 +446,15 @@ mod tests {
         tudo.loudness.enabled = true;
         let mut mono = Preset::default();
         mono.channels.mono = true;
+        let mut meio = p.clone();
+        meio.eq_target = EqTarget::Mid;
+        let mut lados = p.clone();
+        lados.correction = None;
+        lados.preamp_db = 0.0;
+        lados.eq_target = EqTarget::Side;
         let d = Devices::default();
-        let cfgs = [to_camilla(&tudo, &d, true), to_camilla(&mono, &d, true), to_camilla(&p, &d, true), to_camilla(&nada, &d, true), to_camilla(&xf, &d, true), to_camilla(&race, &d, true), to_camilla(&so_race, &d, true)];
+        let piped = Devices { piped: true, ..Devices::default() };
+        let cfgs = [to_camilla(&meio, &d, true), to_camilla(&lados, &d, true), to_camilla(&tudo, &piped, true), to_camilla(&tudo, &d, true), to_camilla(&mono, &d, true), to_camilla(&p, &d, true), to_camilla(&nada, &d, true), to_camilla(&xf, &d, true), to_camilla(&race, &d, true), to_camilla(&so_race, &d, true)];
         for (i, cfg) in cfgs.iter().enumerate() {
             let f = std::env::temp_dir().join(format!("sintron_test_{i}.yml"));
             std::fs::write(&f, cfg.to_string()).unwrap();

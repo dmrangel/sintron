@@ -1,0 +1,170 @@
+//! Modo sem Premium: quem toca é o aplicativo oficial do Spotify (com os anúncios dele, que passam como vêm).
+//! O Sintron leva o som dele para o cabo (route.rs), equaliza e lê e controla a faixa
+//! pelos controles de mídia do Windows, como as teclas do teclado. Não usa login nem Web API.
+
+use crate::{desktop, route, AppState};
+use base64::Engine;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Sessions,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
+};
+use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
+
+pub fn on(app: &AppHandle) -> bool {
+    app.state::<AppState>().config.lock().unwrap().app_mode
+}
+
+/// "Spotify.exe" (instalador) ou "SpotifyAB.SpotifyMusic_…!Spotify" (loja).
+fn is_spotify(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id == "spotify.exe" || id.starts_with("spotifyab.spotifymusic") || id == "spotify"
+}
+
+fn session() -> windows::core::Result<Option<Session>> {
+    let all = Sessions::RequestAsync()?.join()?.GetSessions()?;
+    Ok((0..all.Size()?).filter_map(|i| all.GetAt(i).ok()).find(|s| s.SourceAppUserModelId().is_ok_and(|id| is_spotify(&id.to_string()))))
+}
+
+/// Datas do Windows: 100 ns desde 1601.
+fn unix_ms(ticks: i64) -> i64 {
+    ticks / 10_000 - 11_644_473_600_000
+}
+
+struct Seen {
+    state: Value,
+    key: String,
+    image: Option<String>,
+    /// Quantas leituras desde a troca de faixa: a capa chega depois do nome.
+    age: u32,
+}
+
+fn cover(s: &Session) -> windows::core::Result<String> {
+    let stream = s.TryGetMediaPropertiesAsync()?.join()?.Thumbnail()?.OpenReadAsync()?.join()?;
+    let size = stream.Size()?.min(4_000_000) as u32;
+    let buffer = Buffer::Create(size)?;
+    let read = stream.ReadAsync(&buffer, size, InputStreamOptions::None)?.join()?;
+    let mut bytes = vec![0; read.Length()? as usize];
+    DataReader::FromBuffer(&read)?.ReadBytes(&mut bytes)?;
+    let kind = stream.ContentType()?.to_string();
+    let kind = if kind.starts_with("image/") { kind } else { "image/jpeg".into() };
+    Ok(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// Mesmo formato que a página do SDK manda (PlayerState em player.ts).
+fn state(track: Option<(String, String, String, Option<String>)>, paused: bool, position: i64, duration: i64, ts: i64, open: bool) -> Value {
+    let track = track.filter(|t| !t.0.is_empty()).map(|(name, artists, album, image)| json!({ "uri": format!("app:{name}|{artists}"), "name": name, "artists": artists, "album": album, "image": image }));
+    json!({ "device_id": null, "ready": open, "active": open, "paused": paused, "position": position.max(0), "duration": duration.max(0),
+        "ts": ts, "shuffle": false, "repeat": 0, "track": track, "external": true })
+}
+
+fn read(seen: &mut Seen) -> windows::core::Result<Value> {
+    let Some(s) = session()? else { return Ok(state(None, true, 0, 0, 0, false)) };
+    let p = s.TryGetMediaPropertiesAsync()?.join()?;
+    let (name, artists, album) = (p.Title()?.to_string(), p.Artist()?.to_string(), p.AlbumTitle()?.to_string());
+    let key = format!("{name}|{artists}");
+    if key != seen.key {
+        (seen.key, seen.image, seen.age) = (key, None, 0);
+    }
+    seen.age = seen.age.saturating_add(1);
+    if matches!(seen.age, 2 | 6) {
+        seen.image = cover(&s).ok();
+    }
+    let t = s.GetTimelineProperties()?;
+    let paused = s.GetPlaybackInfo()?.PlaybackStatus()? != Playback::Playing;
+    let ms = |d: windows::Foundation::TimeSpan| d.Duration / 10_000;
+    Ok(state(Some((name, artists, album, seen.image.clone())), paused, ms(t.Position()?), ms(t.EndTime()?), unix_ms(t.LastUpdatedTime()?.UniversalTime), true))
+}
+
+/// Acompanha o aplicativo enquanto o modo estiver ligado.
+pub fn start(app: AppHandle) {
+    std::thread::spawn(move || {
+        let fresh = || Seen { state: Value::Null, key: String::new(), image: None, age: 0 };
+        let mut seen = fresh();
+        // Contador de leituras enquanto o modo está ligado; None = desligado.
+        let mut ticks: Option<u32> = None;
+        let mut problem = None;
+        loop {
+            if on(&app) {
+                // O Spotify pode abrir ou reabrir a qualquer momento: confere a saída dele a cada 2 s.
+                let n = ticks.map_or(0, |n| n.wrapping_add(1));
+                ticks = Some(n);
+                if n % 4 == 0 {
+                    problem = route::to_cable().err();
+                }
+                let mut v = read(&mut seen).unwrap_or_else(|_| state(None, true, 0, 0, 0, false));
+                v["route_error"] = json!(problem);
+                if v != seen.state {
+                    desktop::on_state(&app, &v);
+                    let _ = app.emit("player-state", v.clone());
+                    seen.state = v;
+                }
+            } else {
+                if ticks.take().is_some() {
+                    route::restore();
+                }
+                seen = fresh();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+pub enum Order {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek(u64),
+}
+
+/// O aplicativo decide o que aceita (a conta grátis limita pular faixas, por exemplo).
+pub fn send(order: Order) -> Result<(), String> {
+    let s = session().map_err(|e| e.message())?.ok_or("abra o aplicativo do Spotify e toque algo")?;
+    let done = match order {
+        Order::Play => s.TryPlayAsync(),
+        Order::Pause => s.TryPauseAsync(),
+        Order::Next => s.TrySkipNextAsync(),
+        Order::Previous => s.TrySkipPreviousAsync(),
+        Order::Seek(ms) => s.TryChangePlaybackPositionAsync(ms as i64 * 10_000),
+    }
+    .and_then(|a| a.join())
+    .map_err(|e| e.message())?;
+    if done { Ok(()) } else { Err("o Spotify não aceitou agora".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn so_o_aplicativo_do_spotify() {
+        assert!(is_spotify("Spotify.exe") && is_spotify("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
+        assert!(!is_spotify("dev.sintron.app") && !is_spotify("MSEdge"));
+    }
+
+    #[test]
+    fn estado_no_formato_da_tela() {
+        assert_eq!(unix_ms(116_444_736_000_000_000), 0);
+        assert_eq!(state(Some((String::new(), "x".into(), String::new(), None)), true, 0, 0, 0, true)["track"], Value::Null);
+        let v = state(Some(("Halo".into(), "Beyoncé".into(), String::new(), None)), false, 5, 10, 1, true);
+        assert_eq!((v["track"]["name"].as_str(), v["paused"].as_bool()), (Some("Halo"), Some(false)));
+    }
+
+    /// Só lê o que o Spotify aberto mostra: cargo test spotify_aberto -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn spotify_aberto() {
+        let mut seen = Seen { state: Value::Null, key: String::new(), image: None, age: 1 };
+        let mut v = read(&mut seen).unwrap();
+        let cover = v["track"]["image"].as_str().map(str::len);
+        if cover.is_some() {
+            v["track"]["image"] = json!("…");
+        }
+        seen.age = 1;
+        read(&mut seen).unwrap();
+        eprintln!("{v}\ncapa: {:?} letras", seen.image.map(|i| i.len()));
+    }
+}

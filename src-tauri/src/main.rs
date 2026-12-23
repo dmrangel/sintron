@@ -1,6 +1,7 @@
 // Sem janela de console no build de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appmode;
 mod commands;
 mod config;
 mod desktop;
@@ -9,6 +10,7 @@ mod dsp_commands;
 mod library;
 mod player;
 mod procjob;
+mod route;
 mod spotify;
 
 use std::sync::Mutex;
@@ -56,10 +58,11 @@ fn main() {
             player::start_server(handle.clone())?;
             dsp::start(handle.clone());
             player::supervise(handle.clone());
+            appmode::start(handle.clone());
             desktop::start(&handle)?;
             use tauri::Manager;
             let st = handle.state::<AppState>();
-            if st.client_id().is_some() && st.spotify.logged_in() {
+            if st.client_id().is_some() && st.spotify.logged_in() && !appmode::on(&handle) {
                 if let Err(e) = player::ensure_edge(&handle) {
                     player::log_line(&handle, &format!("Edge: {e}"));
                 }
@@ -76,6 +79,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::app_status,
             commands::set_client_id,
+            commands::set_app_mode,
             commands::login,
             commands::logout,
             commands::play_uri,
@@ -130,6 +134,9 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
+                if appmode::on(app) {
+                    route::restore();
+                }
                 app.state::<AppState>().dsp.shutdown();
                 player::stop_edge(app);
             }

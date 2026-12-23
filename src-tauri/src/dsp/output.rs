@@ -49,13 +49,22 @@ mod win {
         unsafe { Ok(d.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string()) }
     }
 
-    fn id(d: &IMMDevice) -> windows::core::Result<String> {
+    pub fn id(d: &IMMDevice) -> windows::core::Result<String> {
         unsafe {
             let p = d.GetId()?;
             let s = p.to_string().unwrap_or_default();
             CoTaskMemFree(Some(p.0 as *const _));
             Ok(s)
         }
+    }
+
+    /// Aparelho pelo nome (entrada ou saída).
+    pub fn find(flow: EDataFlow, wanted: &str) -> windows::core::Result<IMMDevice> {
+        let all = unsafe { enumerator()?.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)? };
+        (0..unsafe { all.GetCount()? })
+            .filter_map(|i| unsafe { all.Item(i) }.ok())
+            .find(|d| name(d).is_ok_and(|n| n == wanted))
+            .ok_or_else(|| windows::core::Error::new(AUDCLNT_E_DEVICE_INVALIDATED, format!("não encontrei \"{wanted}\"")))
     }
 
     fn active() -> windows::core::Result<(Vec<IMMDevice>, IMMDeviceEnumerator)> {
@@ -87,7 +96,7 @@ mod win {
     }
 }
 #[cfg(windows)]
-pub use win::{list, rate};
+pub use win::{find, id, list, rate};
 
 #[cfg(test)]
 mod tests {

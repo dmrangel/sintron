@@ -3,7 +3,7 @@ import { ref } from "vue";
 import DesktopSettings from "../components/DesktopSettings.vue";
 import PlayerLog from "../components/PlayerLog.vue";
 import { attempt } from "../library";
-import { api } from "../player";
+import { api, player } from "../player";
 import { setTheme, theme, THEMES } from "../theme";
 
 const uri = ref("");
@@ -49,7 +49,7 @@ async function playUri() {
     </form>
   </section>
 
-  <PlayerLog />
+  <PlayerLog v-if="!player.state?.external" />
 </template>
 
 <style scoped>

@@ -2,7 +2,7 @@
 Sintron (chamava Spotron até 23/12/2026; config::migrate_from_spotron move os dados antigos).
 Player Spotify para Windows: Tauri 2 (UI) + Spotify Web Playback SDK numa janela do Edge `--app`
 com perfil próprio + Web API (OAuth PKCE) + CamillaDSP (sidecar, capturando do VB-CABLE).
-Plano completo em PLANO.md. Fases 0 a 3 concluídas (23/12/2026).
+Plano completo em PLANO.md. Fases 0 a 5 implementadas (23/12/2026).
 O SDK NÃO roda no WebView2 do Tauri: o Spotify recusa a licença Widevine dele (HTTP 403).
 O Edge do player deve usar o Widevine EMBUTIDO: o baixado pelo component updater (4.10.3112.0) também
 leva 403 (faixas pulando). player.rs::pin_bundled_widevine cuida disso; não usar --disable-component-update.
@@ -32,6 +32,13 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   volta): dsp/output.rs vigia as saídas e manda o nome e a taxa da certa. Valores validados: chunksize 1024, target_level 1024 (spikes/fase0/vbcable.yml).
   WASAPI shared exige samplerate igual ao formato padrão de cada dispositivo (cabo 48000 Hz; o da saída é lido na hora).
 - Toolchain Rust: MSVC. Shell para pipes binários: cmd ou PowerShell 7+, nunca PowerShell 5.
+- Efeitos que o CamillaDSP não faz (saturação, ambiência, tom, auto-gain…) ficam em src-tauri/src/dsp/fx/: o Sintron captura o
+  cabo, processa e escreve na entrada padrão do CamillaDSP. Só entra no caminho quando algum é ligado. Mesma lista de efeitos do
+  Vértice (sem licença: nunca copiar código de lá).
+- Modo sem Premium (appmode.rs): o aplicativo oficial do Spotify toca e o Sintron só equaliza e controla pelo Windows.
+  Os anúncios passam como vêm: nunca silenciar, pular ou detectar.
+  route.rs manda o som dele para o cabo sozinho e devolve ao sair do modo ou fechar o app.
+- Tela do equalizador: uma seção por vez, pelo menu do topo, sem rolar em 1280×720. Efeito novo entra numa seção existente.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.
 - Frontend: Vue 3 + Tailwind. Componentes usam só tokens --app-* (tokens.css), nunca cores fixas.

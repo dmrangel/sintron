@@ -25,6 +25,10 @@ export interface PlayerState {
   ts: number;
   track: Track | null;
   error?: string;
+  /** Quem toca é o aplicativo do Spotify (modo sem Premium). */
+  external?: boolean;
+  /** Por que o som do aplicativo não passa pelo Sintron. */
+  route_error?: string | null;
 }
 
 export interface Status {
@@ -33,6 +37,7 @@ export interface Status {
   device_ready: boolean;
   needs_relogin: boolean;
   redirect_uri: string;
+  app_mode?: boolean;
 }
 
 export const player = reactive<{ state: PlayerState | null; logs: { at: number; text: string }[] }>({ state: null, logs: [] });
@@ -52,6 +57,7 @@ export function startListening() {
 export const api = {
   status: () => invoke<Status>("app_status"),
   setClientId: (clientId: string) => invoke<void>("set_client_id", { clientId }),
+  setAppMode: (on: boolean) => invoke<void>("set_app_mode", { on }),
   login: () => invoke<void>("login"),
   logout: () => invoke<void>("logout"),
   playUri: (input: string) => invoke<string>("play_uri", { input }),
@@ -78,7 +84,7 @@ export const previous = () => (positionAt() > 3000 ? api.seek(0) : api.prev());
 /** A faixa atual no formato usado para reconhecer a mesma música nas listas. */
 export function currentSong() {
   const s = player.state;
-  return s?.track ? { uri: s.track.uri, name: s.track.name, artists: s.track.artists, ms: s.duration } : null;
+  return s?.track && !s.external ? { uri: s.track.uri, name: s.track.name, artists: s.track.artists, ms: s.duration } : null;
 }
 
 export function fmtTime(ms: number) {

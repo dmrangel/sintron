@@ -50,7 +50,6 @@ export interface RaceInfo {
   delay_us: number;
   delay_samples: number;
   gain_db: number;
-  taps: number;
 }
 
 // Presets clássicos do bs2b (bs2b.sourceforge.net).
@@ -59,6 +58,27 @@ export const CROSSFEED_PRESETS = [
   { label: "Chu Moy", cutoff_hz: 700, level_db: 6.0 },
   { label: "Jan Meier", cutoff_hz: 650, level_db: 9.5 },
 ];
+
+/** Curvas prontas do equalizador: [tipo, Hz, dB, Q]. */
+type Curve = [FilterType, number, number, number][];
+const CURVES: Record<string, Curve> = {
+  "Mais graves": [["lowshelf", 90, 6, 0.7], ["peaking", 250, -1.5, 1]],
+  "Sub-grave de cinema": [["lowshelf", 55, 8, 0.8], ["peaking", 200, -2, 1], ["highshelf", 9000, 1.5, 0.7]],
+  Clássica: [["lowshelf", 100, 1, 0.7], ["peaking", 3000, -1, 0.8], ["highshelf", 9000, 2, 0.7]],
+  Dance: [["lowshelf", 80, 5, 0.8], ["peaking", 450, -2, 0.9], ["highshelf", 5000, 3.5, 0.7]],
+  Eletrônica: [["lowshelf", 70, 5.5, 0.8], ["peaking", 600, -1.5, 0.8], ["highshelf", 7000, 4, 0.7]],
+  "Hip-hop / trap": [["lowshelf", 65, 6, 0.8], ["peaking", 350, -2, 1], ["peaking", 3500, 1.5, 1], ["highshelf", 10000, 2, 0.7]],
+  Jazz: [["lowshelf", 110, 1.5, 0.7], ["peaking", 1200, 1.5, 0.6], ["highshelf", 9000, 1, 0.7]],
+  Metal: [["lowshelf", 90, 3.5, 0.8], ["peaking", 500, -3, 0.9], ["peaking", 3500, 2.5, 0.9], ["highshelf", 9000, 3, 0.7]],
+  Pop: [["lowshelf", 90, 2, 0.7], ["peaking", 2500, 2, 0.8], ["highshelf", 10000, 2, 0.7]],
+  Rock: [["lowshelf", 95, 3.5, 0.7], ["peaking", 550, -1.5, 0.9], ["highshelf", 4500, 2.5, 0.7]],
+  "Voz / podcast": [["highpass", 80, 0, 0.7], ["peaking", 250, -2, 1], ["peaking", 2500, 3.5, 0.8], ["highshelf", 10000, -1, 0.7]],
+  Acústico: [["lowshelf", 100, 1.5, 0.7], ["peaking", 2200, 1.5, 0.8], ["highshelf", 11000, 1.5, 0.7]],
+  Lounge: [["lowshelf", 90, 2.5, 0.7], ["peaking", 1500, 1, 0.7], ["highshelf", 8000, -1, 0.7]],
+  "Curva em V": [["lowshelf", 85, 5, 0.7], ["peaking", 800, -2.5, 0.7], ["highshelf", 7000, 4.5, 0.7]],
+};
+export const EQ_CURVES = Object.keys(CURVES);
+export const eqCurve = (name: string): Band[] => CURVES[name].map(([type, freq, gain_db, q]) => ({ type, freq, gain_db, q, enabled: true }));
 
 export interface Channels {
   balance: number;
@@ -83,10 +103,46 @@ export interface Loudness {
   high_boost_db: number;
 }
 
+export type Space = "off" | "wide" | "room" | "orbit" | "surround" | "theater" | "holographic";
+
+/** Efeitos que rodam antes do CamillaDSP (src-tauri/src/dsp/fx). */
+export interface Effects {
+  space: Space;
+  space_amount: number;
+  width: number;
+  bass_db: number;
+  treble_db: number;
+  clarity: number;
+  exciter: boolean;
+  pultec: boolean;
+  reverb: number;
+  saturation: "off" | "triode" | "tape" | "transformer";
+  dac: "linear" | "minimum" | "nos";
+  air: boolean;
+  dynamics: boolean;
+  auto_gain: boolean;
+  semitones: number;
+  a432: boolean;
+}
+
+/** Sons prontos: cada um parte do normal. A velocidade não muda (o som chega ao vivo), só o tom. */
+const NORMAL = { width: 100, bass_db: 0, treble_db: 0, clarity: 0, exciter: false, pultec: false, reverb: 0, saturation: "off", semitones: 0 } as const;
+export const QUICK_SOUNDS: { label: string; effects: Partial<Effects> }[] = [
+  { label: "Normal", effects: NORMAL },
+  { label: "Mais graves", effects: { ...NORMAL, bass_db: 6, exciter: true, pultec: true } },
+  { label: "Slowed + reverb (tom)", effects: { ...NORMAL, semitones: -4, reverb: 45, bass_db: 2 } },
+  { label: "Nightcore (tom)", effects: { ...NORMAL, semitones: 4, treble_db: 2, clarity: 25 } },
+  { label: "Lo-fi", effects: { ...NORMAL, semitones: -1, treble_db: -7, bass_db: 2, width: 80, saturation: "tape" } },
+];
+
+export type EqTarget = "stereo" | "mid" | "side";
+
 export interface Preset {
   name: string;
   preamp_db: number;
   filters: Band[];
+  eq_target: EqTarget;
+  effects: Effects;
   correction: Correction | null;
   limiter: { enabled: boolean; clip_limit_db: number };
   crossfeed: Crossfeed;

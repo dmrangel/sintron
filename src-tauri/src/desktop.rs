@@ -176,7 +176,9 @@ pub fn on_state(app: &AppHandle, v: &Value) {
     }
     let new_track = now.as_ref().map(|n| &n.uri) != shown.as_ref().map(|n| &n.uri);
     if let Some(m) = d.media.lock().unwrap().as_mut() {
-        if let Err(e) = publish(m, now.as_ref(), new_track) {
+        // No modo sem Premium o aplicativo do Spotify já aparece no Windows: não mostrar a música duas vezes.
+        let mine = now.as_ref().filter(|_| !crate::appmode::on(app));
+        if let Err(e) = publish(m, mine, new_track) {
             player::log_line(app, &format!("controles de mídia do Windows: {e}"));
         }
     }
