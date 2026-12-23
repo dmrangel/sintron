@@ -27,6 +27,8 @@ export interface PlayerState {
   error?: string;
   /** Quem toca é o aplicativo do Spotify (modo sem Premium). */
   external?: boolean;
+  /** Por que o som do aplicativo não passa pelo Sintron. */
+  route_error?: string | null;
 }
 
 export interface Status {

@@ -37,6 +37,7 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   Vértice (sem licença: nunca copiar código de lá).
 - Modo sem Premium (appmode.rs): o aplicativo oficial do Spotify toca e o Sintron só equaliza e controla pelo Windows.
   Os anúncios passam como vêm: nunca silenciar, pular ou detectar.
+  route.rs manda o som dele para o cabo sozinho e devolve ao sair do modo ou fechar o app.
 - Tela do equalizador: uma seção por vez, pelo menu do topo, sem rolar em 1280×720. Efeito novo entra numa seção existente.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.

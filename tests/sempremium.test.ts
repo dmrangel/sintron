@@ -44,11 +44,16 @@ test("sem Premium abre no equalizador, controla o aplicativo e nunca chama a Web
     },
   });
   await flushPromises();
+  expect(w.text()).not.toContain("não está passando");
   expect(w.get("footer").text()).toContain("Halo");
   expect(w.find("[aria-label=Aleatório]").exists()).toBe(false);
   await w.get("[aria-label=Próxima]").trigger("click");
   expect(names()).toContain("next");
   expect(names().filter((n) => n.startsWith("lib_"))).toEqual([]);
+
+  listeners["player-state"]({ payload: { ...player.state, route_error: "O VB-CABLE não está instalado." } });
+  await flushPromises();
+  expect(w.text()).toContain("O VB-CABLE não está instalado.");
 
   await button("Entrar com Premium")!.trigger("click");
   await flushPromises();

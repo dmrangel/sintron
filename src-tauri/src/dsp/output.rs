@@ -49,7 +49,7 @@ mod win {
         unsafe { Ok(d.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string()) }
     }
 
-    fn id(d: &IMMDevice) -> windows::core::Result<String> {
+    pub fn id(d: &IMMDevice) -> windows::core::Result<String> {
         unsafe {
             let p = d.GetId()?;
             let s = p.to_string().unwrap_or_default();
@@ -96,7 +96,7 @@ mod win {
     }
 }
 #[cfg(windows)]
-pub use win::{find, list, rate};
+pub use win::{find, id, list, rate};
 
 #[cfg(test)]
 mod tests {

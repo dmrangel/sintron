@@ -1,8 +1,8 @@
 //! Modo sem Premium: quem toca é o aplicativo oficial do Spotify (com os anúncios dele, que passam como vêm).
-//! O Sintron só equaliza o som, que o usuário manda para o cabo no Mixer de volume, e lê e controla a faixa
+//! O Sintron leva o som dele para o cabo (route.rs), equaliza e lê e controla a faixa
 //! pelos controles de mídia do Windows, como as teclas do teclado. Não usa login nem Web API.
 
-use crate::{desktop, AppState};
+use crate::{desktop, route, AppState};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -83,15 +83,28 @@ pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
         let fresh = || Seen { state: Value::Null, key: String::new(), image: None, age: 0 };
         let mut seen = fresh();
+        // Contador de leituras enquanto o modo está ligado; None = desligado.
+        let mut ticks: Option<u32> = None;
+        let mut problem = None;
         loop {
             if on(&app) {
-                let v = read(&mut seen).unwrap_or_else(|_| state(None, true, 0, 0, 0, false));
+                // O Spotify pode abrir ou reabrir a qualquer momento: confere a saída dele a cada 2 s.
+                let n = ticks.map_or(0, |n| n.wrapping_add(1));
+                ticks = Some(n);
+                if n % 4 == 0 {
+                    problem = route::to_cable().err();
+                }
+                let mut v = read(&mut seen).unwrap_or_else(|_| state(None, true, 0, 0, 0, false));
+                v["route_error"] = json!(problem);
                 if v != seen.state {
                     desktop::on_state(&app, &v);
                     let _ = app.emit("player-state", v.clone());
                     seen.state = v;
                 }
             } else {
+                if ticks.take().is_some() {
+                    route::restore();
+                }
                 seen = fresh();
             }
             std::thread::sleep(Duration::from_millis(500));

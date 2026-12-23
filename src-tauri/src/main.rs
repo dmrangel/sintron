@@ -10,6 +10,7 @@ mod dsp_commands;
 mod library;
 mod player;
 mod procjob;
+mod route;
 mod spotify;
 
 use std::sync::Mutex;
@@ -133,6 +134,9 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
+                if appmode::on(app) {
+                    route::restore();
+                }
                 app.state::<AppState>().dsp.shutdown();
                 player::stop_edge(app);
             }

@@ -250,7 +250,10 @@ function resetPreset() {
       </div>
     </section>
 
-    <section v-if="routingProblem" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
+    <section v-if="player.state?.route_error" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
+      <b class="text-app-danger">O som do Spotify não está passando pelo Sintron.</b> {{ player.state.route_error }}
+    </section>
+    <section v-else-if="routingProblem" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
       <b class="text-app-danger">O som do player não está chegando ao DSP.</b>
       No Mixer de volume do Windows, mude a saída do <b class="text-app-text-strong">{{ player.state?.external ? "Spotify" : "Microsoft Edge" }}</b> para
       <b class="text-app-text-strong">"CABLE Input (VB-Audio Virtual Cable)"</b>.
