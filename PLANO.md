@@ -428,8 +428,10 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 
 - [x] Som de verdade pelo cabo até a saída (`som_de_verdade`): 0 falhas em 20 s, também depois de reabrir a saída.
 - [x] Primeiro efeito ligado com o app aberto (`efeito_ao_vivo`).
-- [ ] RAM medida e escuta pelo usuário.
-- [ ] Modo sem Premium com o Spotify tocando pelo cabo (a leitura da faixa e da capa foi testada).
+- [x] Modo sem Premium com o Spotify tocando pelo cabo: volume e equalizador confirmados pelo usuário em 23/12/2026.
+- [x] RAM no modo sem Premium, tocando, com os efeitos no caminho: **167 MB privados** = interface 150 + `sintron.exe` 11 + CamillaDSP 5 + conhost 1, sem contar o aplicativo do Spotify. Medida 80 s após abrir.
+- [ ] RAM no modo Premium com os efeitos ligados.
+- [ ] Escuta de cada efeito pelo usuário.
 
 ## Riscos conhecidos
 
