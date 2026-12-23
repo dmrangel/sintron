@@ -1,6 +1,7 @@
 """Teste do player escondido: janelas sempre fora da tela e player que volta sozinho se fechar.
 
-    ..\\.venv\\Scripts\\python.exe player_window_test.py
+    ..\\.venv\\Scripts\\python.exe player_window_test.py           (Edge direto)
+    ..\\.venv\\Scripts\\python.exe player_window_test.py --troca   (imita o Edge que abre outro processo e sai)
 
 Abre o sintron.exe de release com um perfil de player novo (LOCALAPPDATA temporário) e o login real.
 Não toca música. Feche o Sintron antes de rodar.
@@ -42,6 +43,17 @@ def windows(pid):
     return out
 
 
+def launcher(folder):
+    """Programa que abre o Edge com os mesmos argumentos e encerra na hora (o Edge fica no mesmo job)."""
+    src, exe = folder / "l.cs", folder / "lancador.exe"
+    src.write_text(r'''using System; using System.Diagnostics;
+class L { static void Main() { string c = Environment.CommandLine; int i = c.IndexOf("--app=");
+  Process.Start(new ProcessStartInfo(@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", c.Substring(i)) { UseShellExecute = false }); } }''', encoding="utf-8")
+    csc = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    subprocess.run([csc, "/nologo", "/target:winexe", f"/out:{exe}", str(src)], check=True, capture_output=True)
+    return exe
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     left = json.load(open(os.path.expandvars(r"%APPDATA%\Sintron\tokens.json")))["expires_at"] - time.time()
@@ -51,7 +63,10 @@ def main():
         sys.exit("Feche o Sintron antes de rodar.")
     tmp = tempfile.mkdtemp(prefix="sintron_teste_")
     log = Path(tmp) / "Sintron" / "player.log"
-    app = subprocess.Popen([EXE], env={**os.environ, "LOCALAPPDATA": tmp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env = {**os.environ, "LOCALAPPDATA": tmp}
+    if "--troca" in sys.argv:
+        env["SINTRON_EDGE"] = str(launcher(Path(tmp)))
+    app = subprocess.Popen([EXE], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     results = []
 
     def check(name, ok, info=""):
@@ -59,7 +74,8 @@ def main():
         print(("ok   " if ok else "ERRO ") + name, info, flush=True)
 
     def edge():
-        o = ps(f"(Get-CimInstance Win32_Process -Filter \"ParentProcessId={app.pid}\" | ? {{ $_.Name -eq 'msedge.exe' }}).ProcessId")
+        # O navegador do perfil de teste, seja quem for o pai dele.
+        o = ps(f"(Get-CimInstance Win32_Process | ? {{ $_.Name -eq 'msedge.exe' -and $_.CommandLine -like '*{Path(tmp).name}*' -and $_.CommandLine -notlike '*--type=*' }}).ProcessId")
         return int(o[0]) if o else 0
 
     def wait_ready(n, limit):

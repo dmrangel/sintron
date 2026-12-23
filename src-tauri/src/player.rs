@@ -49,6 +49,10 @@ const EDGE_FLAGS: &[&str] = &[
 ];
 
 fn edge_path() -> Option<PathBuf> {
+    // Só para teste: spikes/fase0/sdk/player_window_test.py aponta para um lançador que abre o Edge e sai.
+    if let Some(p) = std::env::var_os("SINTRON_EDGE") {
+        return Some(PathBuf::from(p));
+    }
     ["ProgramFiles(x86)", "ProgramFiles"]
         .iter()
         .filter_map(std::env::var_os)
@@ -58,20 +62,21 @@ fn edge_path() -> Option<PathBuf> {
 
 pub type Edge = crate::procjob::Managed;
 
-/// Esconde toda janela visível do Edge do player: fora da tela, sem botão na barra nem Alt+Tab. Ela
-/// continua "mostrada", então a reprodução não muda. Chamada sempre, não só na abertura: em perfil novo o
-/// Edge mostra uma segunda janela depois da primeira, e quem a fechava derrubava o som (23/12/2026).
+/// Esconde toda janela visível dos processos dados: fora da tela, sem botão na barra nem Alt+Tab. Ela
+/// continua "mostrada", então a reprodução não muda. Devolve quantas existem (0 = player sem janela).
 #[cfg(windows)]
-fn hide_windows(pid: u32) {
+fn hide_windows(pids: &[u32]) -> usize {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    unsafe extern "system" fn visit(hwnd: HWND, pid: LPARAM) -> BOOL {
+    unsafe extern "system" fn visit(hwnd: HWND, ctx: LPARAM) -> BOOL {
+        let (pids, count) = &mut *(ctx as *mut (&[u32], usize));
         let mut owner = 0u32;
         GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner != pid as u32 || IsWindowVisible(hwnd) == 0 {
+        if !pids.contains(&owner) || IsWindowVisible(hwnd) == 0 {
             return 1;
         }
+        *count += 1;
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let tool = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
         let mut r: RECT = std::mem::zeroed();
@@ -87,35 +92,70 @@ fn hide_windows(pid: u32) {
         }
         1
     }
-    unsafe { EnumWindows(Some(visit), pid as LPARAM) };
+    let mut ctx = (pids, 0usize);
+    unsafe { EnumWindows(Some(visit), &mut ctx as *mut _ as LPARAM) };
+    ctx.1
+}
+
+/// Decide se o player caiu. Só o processo que abrimos encerrar não basta: o Edge pode passar o trabalho
+/// para outro do mesmo job (hipótese para o reinício em laço de 23/12/2026; o log diz qual foi o caso).
+/// Caiu quando não sobra processo, quando a janela que existia sumiu ou quando nenhuma apareceu em 20 s.
+#[derive(Default)]
+struct Watch {
+    had_window: bool,
+    missing: u32,
+}
+
+impl Watch {
+    fn died(&mut self, processes: usize, windows: usize, age_secs: u64) -> bool {
+        if windows > 0 {
+            (self.had_window, self.missing) = (true, 0);
+            return false;
+        }
+        self.missing += 1;
+        processes == 0 || (self.had_window && self.missing >= 4) || (!self.had_window && age_secs >= 20)
+    }
 }
 
 /// Vigia o Edge do player enquanto o app estiver aberto: mantém as janelas escondidas e, se ele fechar
 /// sem o app ter pedido, avisa a UI e reabre (com espera crescente, para não insistir em laço).
+#[cfg(windows)]
 pub fn supervise(app: AppHandle) {
     use std::time::{Duration, Instant};
     std::thread::spawn(move || {
         let mut backoff = Duration::from_secs(1);
-        let mut opened = Instant::now();
-        let mut last_pid = 0;
+        let (mut opened, mut last, mut watch) = (Instant::now(), 0, Watch::default());
+        let mut exit_logged = false;
         loop {
             let state = app.state::<AppState>();
-            let (pid, died) = {
+            let (mut open, mut died) = (false, false);
+            {
+                // Quem fecha de propósito (sair do app ou da conta) esvazia o slot; aí não há o que vigiar.
                 let mut slot = state.edge.lock().unwrap();
-                let alive = slot.as_mut().map(|e| (e.child.id(), e.running()));
-                // Caiu. Quem fecha de propósito (sair do app ou da conta) esvazia o slot antes.
-                let died = alive.is_some_and(|(_, running)| !running) && slot.take().is_some();
-                (alive.filter(|_| !died).map_or(0, |(pid, _)| pid), died)
-            };
-            if pid != 0 {
-                if pid != last_pid {
-                    (last_pid, opened) = (pid, Instant::now());
+                if let Some(e) = slot.as_mut() {
+                    if e.child.id() != last {
+                        exit_logged = false;
+                        (opened, last, watch) = (Instant::now(), e.child.id(), Watch::default());
+                    }
+                    let pids = e.pids();
+                    let windows = hide_windows(&pids);
+                    died = watch.died(pids.len(), windows, opened.elapsed().as_secs());
+                    open = !died;
+                    let exit = e.child.try_wait().ok().flatten();
+                    if died || (exit.is_some() && !exit_logged) {
+                        exit_logged = true;
+                        let exit = exit.map_or("ainda aberto".into(), |c| format!("saiu ({c})"));
+                        log_line(&app, &format!(
+                            "processo inicial do Edge {exit} após {} ms; {} processos e {windows} janelas no job",
+                            opened.elapsed().as_millis(), pids.len()));
+                    }
                 }
-                #[cfg(windows)]
-                hide_windows(pid);
-                if opened.elapsed() > Duration::from_secs(60) {
-                    backoff = Duration::from_secs(1);
+                if died {
+                    slot.take();
                 }
+            }
+            if open && opened.elapsed() > Duration::from_secs(60) {
+                backoff = Duration::from_secs(1);
             }
             if died {
                 *state.device_id.lock().unwrap() = None;
@@ -131,8 +171,8 @@ pub fn supervise(app: AppHandle) {
                 }
             }
             // Mais atento logo após abrir, que é quando o Edge cria janelas.
-            let fresh = pid != 0 && opened.elapsed() < Duration::from_secs(20);
-            std::thread::sleep(Duration::from_millis(if fresh { 150 } else { 1000 }));
+            let fresh = open && opened.elapsed() < Duration::from_secs(20);
+            std::thread::sleep(Duration::from_millis(if fresh { 100 } else { 500 }));
         }
     });
 }
@@ -161,7 +201,7 @@ fn pin_bundled_widevine(app: &AppHandle, profile: &std::path::Path) {
 pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut slot = state.edge.lock().unwrap();
-    if slot.as_mut().is_some_and(|e| e.running()) {
+    if slot.as_ref().is_some_and(|e| !e.pids().is_empty()) {
         return Ok(());
     }
     let exe = edge_path().ok_or("Microsoft Edge não encontrado")?;
@@ -246,4 +286,26 @@ pub fn start_server(app: AppHandle) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Watch;
+
+    #[test]
+    fn troca_de_processo_nao_e_queda() {
+        let mut w = Watch::default();
+        assert!(!w.died(3, 0, 1), "abrindo, ainda sem janela");
+        assert!(!w.died(8, 1, 2));
+        // Uma falha curta ao listar janelas não derruba o player.
+        assert!(!w.died(8, 0, 30) && !w.died(8, 1, 31));
+        // Janela fechada com processos sobrando: caiu depois de 4 checagens.
+        assert!((0..3).all(|_| !w.died(8, 0, 40)) && w.died(8, 0, 40));
+    }
+
+    #[test]
+    fn quedas() {
+        assert!(Watch::default().died(0, 0, 1), "nenhum processo");
+        assert!(Watch::default().died(5, 0, 20), "nunca mostrou janela");
+    }
 }
