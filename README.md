@@ -5,7 +5,20 @@
 Player de Spotify para Windows com equalizador próprio, feito para uso pessoal. Toca sem o aplicativo oficial e
 passa o som por um processador de áudio (CamillaDSP) antes de chegar aos fones.
 
-**Não é um produto do Spotify**, nem tem ligação com a empresa. Exige conta Premium.
+**Não é um produto do Spotify**, nem tem ligação com a empresa. Tocar pelo próprio Sintron exige conta Premium.
+Sem ela, o aplicativo oficial toca e o Sintron equaliza e controla.
+
+![Tela inicial com artistas, tocadas recentemente e mais ouvidas](docs/prints/inicio.png)
+
+| Equalizador | Visualizador |
+|---|---|
+| ![Curva do equalizador com quatro bandas](docs/prints/equalizador.png) | ![Visualizador aberto na cena Reator](docs/prints/visualizador.png) |
+
+Com o tema adaptativo, o app pega as cores da capa que está tocando:
+
+![Playlist com o app em roxo, a cor da capa](docs/prints/tema-adaptativo.png)
+
+<sub>Músicas, artistas e capas das imagens são inventados.</sub>
 
 ## O que faz
 
@@ -14,7 +27,8 @@ passa o som por um processador de áudio (CamillaDSP) antes de chegar aos fones.
 - **Efeitos:** crossfeed para fones, Ambiophonic R.A.C.E. para caixas, loudness, balanço, mono, atraso e fase.
 - **Dispositivo Connect:** aparece como "Sintron" no celular.
 - **Windows:** teclas de mídia, bandeja (fechar a janela não para a música), atalhos globais e abrir com o Windows.
-- **Temas** escuro, OLED e claro.
+- **Visualizador** opcional, com quatro cenas: Reator, Buraco negro, Horizonte e Núcleo.
+- **Temas** escuro, OLED e claro, com opção de seguir as cores da capa.
 
 Atalhos: Espaço toca/pausa, Ctrl+K busca, Alt+← volta. Os globais ficam em Configurações, desligados por padrão.
 
