@@ -11,6 +11,7 @@ import { player } from "../src/player";
 import { presetPlano } from "./preset";
 
 let on: boolean;
+let clientId: string | null = null;
 let w: VueWrapper;
 const names = () => invoke.mock.calls.map((c) => c[0] as string);
 const button = (text: string) => w.findAll("button").find((b) => b.text() === text);
@@ -21,7 +22,7 @@ beforeEach(async () => {
   nav.stack = [{ name: "home" }];
   invoke.mockReset();
   invoke.mockImplementation(async (cmd: string, a: { on: boolean }) => {
-    if (cmd === "app_status") return { client_id: null, logged_in: false, device_ready: false, needs_relogin: false, redirect_uri: "", app_mode: on };
+    if (cmd === "app_status") return { client_id: clientId, logged_in: false, device_ready: false, needs_relogin: false, redirect_uri: "", app_mode: on };
     if (cmd === "set_app_mode") on = a.on;
     if (cmd === "dsp_get") return { enabled: true, volume: 100, preset: presetPlano() };
     if (cmd === "dsp_status") return { running: true };
@@ -59,4 +60,25 @@ test("sem Premium abre no equalizador, controla o aplicativo e nunca chama a Web
   await flushPromises();
   expect(on).toBe(false);
   expect(w.text()).toContain("Bem-vindo ao Sintron");
+});
+
+// 23/12/2026: na primeira abertura, com ou sem Client ID salvo, as duas opções têm de aparecer.
+test("a tela de entrada sempre oferece os dois modos", async () => {
+  expect(w.find("input[placeholder^='Client ID']").exists()).toBe(true);
+  expect(button("Usar com o aplicativo do Spotify")).toBeTruthy();
+});
+
+// Com um Client ID errado salvo, só restava tentar entrar num app que não existe.
+test("dá para trocar um Client ID errado", async () => {
+  w.unmount();
+  clientId = "0".repeat(32);
+  w = mount(App, { attachTo: document.body });
+  await flushPromises();
+  clientId = null;
+  expect(button("Usar com o aplicativo do Spotify")).toBeTruthy();
+  await button("Trocar o Client ID")!.trigger("click");
+  await w.get("input[placeholder^='Client ID']").setValue("a".repeat(32));
+  await button("Salvar")!.trigger("click");
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("set_client_id", { clientId: "a".repeat(32) });
 });
