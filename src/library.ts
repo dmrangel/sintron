@@ -38,7 +38,7 @@ export const lib = {
   recent: () => invoke<Page>("lib_recent"),
   top: (kind: "tracks" | "artists") => invoke<Page>("lib_top", { kind }),
   queue: () => invoke<{ current: Item | null; next: Item[] }>("lib_queue"),
-  isLiked: (uri: string) => invoke<boolean>("lib_is_liked", { uri }),
+  areLiked: (uris: string[]) => invoke<boolean[]>("lib_are_liked", { uris }),
   setLiked: (uri: string, liked: boolean) => invoke<void>("lib_set_liked", { uri, liked }),
   playContext: (context: string, start?: string) => invoke<void>("play_context", { context, start: start ?? null }),
   playTracks: (uris: string[]) => invoke<void>("play_tracks", { uris }),
@@ -59,6 +59,53 @@ export function cached<T>(key: string, load: () => Promise<T>, ttlMs = 5 * 60_00
 }
 export function forget(prefix = "") {
   for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+  if (!prefix) likes.clear();
+}
+
+// ---- Curtidas ----
+/** Curtidas conhecidas, por URI, comuns às listas e à barra do player. Ausente = ainda não sabemos. */
+export const likes = reactive(new Map<string, boolean>());
+const asking = new Set<string>();
+let wanted: string[] = [];
+const isTrack = (uri: string) => uri.startsWith("spotify:track:");
+
+/** Descobre se as faixas estão curtidas, juntando os pedidos em lotes de 40 (limite do Spotify). */
+export function checkLikes(uris: string[], again = false) {
+  for (const u of uris) {
+    if (!isTrack(u) || asking.has(u) || (!again && likes.has(u))) continue;
+    asking.add(u);
+    if (wanted.push(u) === 1) setTimeout(flushLikes, 50);
+  }
+}
+async function flushLikes() {
+  const all = wanted;
+  wanted = [];
+  for (let i = 0; i < all.length; i += 40) {
+    const part = all.slice(i, i + 40);
+    const before = part.map((u) => likes.get(u));
+    try {
+      const r = await lib.areLiked(part);
+      // Se o usuário clicou no coração durante a consulta, vale o clique.
+      part.forEach((u, n) => likes.get(u) === before[n] && likes.set(u, r[n]));
+    } catch {
+      // Sem permissão ou cota: sem coração. Não insiste nos lotes seguintes; tenta ao reabrir a lista.
+      all.slice(i).forEach((u) => asking.delete(u));
+      return;
+    }
+    part.forEach((u) => asking.delete(u));
+  }
+}
+
+const saving = new Set<string>();
+/** Curte ou descurte: o coração muda na hora e volta atrás se o Spotify recusar. */
+export async function toggleLike(uri: string) {
+  const was = likes.get(uri);
+  if (was === undefined || saving.has(uri)) return;
+  saving.add(uri);
+  likes.set(uri, !was);
+  if (await attempt(() => lib.setLiked(uri, !was), was ? "Removida das curtidas" : "Adicionada às curtidas")) forget("liked");
+  else likes.set(uri, was);
+  saving.delete(uri);
 }
 
 // ---- Rotas ----

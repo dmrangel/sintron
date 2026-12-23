@@ -65,6 +65,6 @@ const albumInfo = new Map<string, AlbumItem>();
       </button>
     </div>
   </header>
-  <TrackList :items="s.items" :context="context" :hide-album="r.name === 'album'" />
+  <TrackList :items="s.items" :context="context" :hide-album="r.name === 'album'" :all-liked="r.name === 'liked'" />
   <LoadMore :state="s" @more="more" />
 </template>

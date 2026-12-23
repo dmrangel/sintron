@@ -59,6 +59,11 @@ def main():
     left = json.load(open(os.path.expandvars(r"%APPDATA%\Sintron\tokens.json")))["expires_at"] - time.time()
     if left < 600:
         sys.exit("O token de acesso vence logo e renovar num teste poderia derrubar o login real: abra o Sintron antes.")
+    # 23/12/2026: uma compilação falhou e o teste rodou no executável antigo.
+    src = EXE.parents[2]
+    newest = max(p.stat().st_mtime for d in (src / "src", src / "player") for p in d.rglob("*") if p.is_file())
+    if not EXE.exists() or EXE.stat().st_mtime < newest:
+        sys.exit("O executável é mais velho que o código: compile antes (npm run tauri build -- --no-bundle).")
     if ps("(Get-Process sintron -EA SilentlyContinue).Id"):
         sys.exit("Feche o Sintron antes de rodar.")
     tmp = tempfile.mkdtemp(prefix="sintron_teste_")

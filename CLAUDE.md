@@ -10,6 +10,10 @@ Testes de reprodução devem ser econômicos (poucas faixas, um dispositivo).
 Trabalhar uma fase por vez, respeitando os critérios de aceite.
 
 # Regras
+- Todo erro encontrado (pelo usuário ou em teste) ganha um teste automático que falharia com ele, no mesmo
+  commit da correção: `npm test` (UI, em tests/), `cargo test` (src-tauri) ou, se depende de janela ou
+  processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca).
+  Antes de cada commit: `npm test`, `npm run typecheck` e `cargo test`.
 - Nunca implementar download, cache offline ou gravação de faixas. A captura do VB-CABLE é só
   para DSP e análise em memória (FFT); nada de áudio vai para disco.
 - O librespot foi descartado (o Spotify recusa a chave de áudio desta conta, librespot#1649).

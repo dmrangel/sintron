@@ -79,7 +79,7 @@ fn main() {
             library::lib_recent,
             library::lib_top,
             library::lib_queue,
-            library::lib_is_liked,
+            library::lib_are_liked,
             library::lib_set_liked,
             library::play_context,
             library::play_tracks,

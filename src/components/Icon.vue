@@ -9,7 +9,7 @@ const paths: Record<string, string> = {
   queue: "M4 6h16M4 11h16M4 16h8M16 14v6l5-3z",
   eq: "M6 4v7M6 15v5M12 4v3M12 11v9M18 4v9M18 17v3M4 13h4M10 9h4M16 15h4",
   gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
-  back: "M15 5l-7 7 7 7",
+  back: "M20 12H4M11 5l-7 7 7 7",
   plus: "M12 5v14M5 12h14",
   shuffle: "M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3M18 5l2 2-2 2M18 15l2 2-2 2",
   repeat: "M5 11V8h13M16 5l3 3-3 3M19 13v3H6M8 19l-3-3 3-3",

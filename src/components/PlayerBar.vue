@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { dsp } from "../dsp";
-import { forget, lib } from "../library";
+import { checkLikes, lib } from "../library";
 import { api, fmtTime, player } from "../player";
 import Icon from "./Icon.vue";
+import LikeButton from "./LikeButton.vue";
 
 const emit = defineEmits<{ error: [msg: string] }>();
 
@@ -47,32 +48,8 @@ async function sendVolume() {
 }
 const dragging = ref<number | null>(null);
 
-// Curtida da faixa atual (uma consulta por faixa). null = não sabemos (sem permissão ou erro).
-const liked = ref<boolean | null>(null);
-watch(
-  () => st.value?.track?.uri,
-  async (uri) => {
-    liked.value = null;
-    if (!uri?.startsWith("spotify:track:")) return;
-    try {
-      const v = await lib.isLiked(uri);
-      if (uri === st.value?.track?.uri) liked.value = v;
-    } catch {
-      /* sem o coração, o resto do player segue normal */
-    }
-  },
-  { immediate: true },
-);
-function toggleLike() {
-  const uri = st.value?.track?.uri;
-  if (!uri || liked.value === null) return;
-  const v = !liked.value;
-  run(async () => {
-    await lib.setLiked(uri, v);
-    if (uri === st.value?.track?.uri) liked.value = v;
-    forget("liked");
-  });
-}
+// Curtida da faixa atual: consulta de novo a cada faixa, porque pode ter mudado em outro aparelho.
+watch(() => st.value?.track?.uri, (uri) => uri && checkLikes([uri], true), { immediate: true });
 const REPEAT = ["off", "context", "track"] as const;
 const nextRepeat = () => lib.setRepeat(REPEAT[((st.value?.repeat ?? 0) + 1) % 3]);
 
@@ -104,16 +81,7 @@ function onSeekChange() {
         <div class="truncate font-semibold text-app-text-strong">{{ st?.track?.name ?? "Nada tocando" }}</div>
         <div class="truncate text-sm text-app-text-muted">{{ st?.track?.artists ?? "" }}</div>
       </div>
-      <button
-        v-if="liked !== null"
-        class="ml-1 hover:text-app-accent"
-        :class="liked ? 'text-app-accent' : 'text-app-text-muted'"
-        :aria-label="liked ? 'Remover das curtidas' : 'Curtir'"
-        :aria-pressed="liked"
-        @click="toggleLike"
-      >
-        <Icon name="heart" :filled="liked" />
-      </button>
+      <LikeButton v-if="st?.track" :uri="st.track.uri" class="ml-1" />
     </div>
 
     <!-- Controles e progresso -->

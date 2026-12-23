@@ -5,7 +5,7 @@
 //! - busca: `limit` máx. 10; álbuns de artista: máx. 10; bibliotecas: máx. 50; playlist: máx. 100
 //! - faixas de playlist: `/playlists/{id}/items`, chave `item` (`track` está obsoleta)
 //! - total de faixas da playlist: `items.total` (`tracks.total` está obsoleto)
-//! - salvar/remover/consultar curtidas: `/me/library` e `/me/library/contains` com `uris`
+//! - salvar/remover/consultar curtidas: `/me/library` e `/me/library/contains` com `uris` (máx. 40)
 //! Não existem para apps pessoais: recomendações, artistas relacionados e playlists editoriais (404).
 
 use crate::AppState;
@@ -265,9 +265,14 @@ pub async fn lib_queue(app: AppHandle) -> Result<Queue, String> {
 }
 
 #[tauri::command]
-pub async fn lib_is_liked(app: AppHandle, uri: String) -> Result<bool, String> {
-    let v = get(app, "/me/library/contains", vec![("uris", uri)]).await?;
-    Ok(v[0].as_bool().unwrap_or(false))
+pub async fn lib_are_liked(app: AppHandle, uris: Vec<String>) -> Result<Vec<bool>, String> {
+    if uris.is_empty() || uris.len() > 40 {
+        return Err("consulte de 1 a 40 faixas por vez".into());
+    }
+    let v = get(app, "/me/library/contains", vec![("uris", uris.join(","))]).await?;
+    let liked: Vec<bool> = v.as_array().map(|a| a.iter().filter_map(Value::as_bool).collect()).unwrap_or_default();
+    // Resposta incompleta trocaria o coração de uma faixa pelo de outra.
+    (liked.len() == uris.len()).then_some(liked).ok_or_else(|| "resposta inesperada do Spotify".into())
 }
 
 #[tauri::command]

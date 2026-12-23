@@ -102,12 +102,7 @@ async function logout() {
     <template v-else>
       <div class="flex min-h-0 flex-1">
         <aside class="flex w-52 shrink-0 flex-col gap-1 border-r border-app-border bg-app-panel p-3">
-          <div class="mb-3 flex items-center justify-between px-2">
-            <span class="flex items-center gap-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
-            <button class="rounded-app-sm p-1 hover:bg-app-card disabled:opacity-30" title="Voltar (Alt+←)" aria-label="Voltar" :disabled="nav.stack.length < 2" @click="back">
-              <Icon name="back" />
-            </button>
-          </div>
+          <span class="mb-3 flex items-center gap-2 px-2 text-lg font-bold text-app-text-strong"><img :src="logo" class="h-7 w-7" alt="" /> Sintron</span>
           <template v-for="(group, g) in [LINKS, TOOLS]" :key="g">
             <hr v-if="g" class="my-2 border-app-border" />
             <button
@@ -133,7 +128,20 @@ async function logout() {
           </button>
         </aside>
 
-        <main class="flex-1 overflow-y-auto p-6" :key="routeKey(route) + version">
+        <div class="flex min-w-0 flex-1 flex-col">
+        <!-- Fora da área que rola: continua à mão no meio de uma lista longa. -->
+        <div class="px-6 pt-3 pb-1">
+          <button
+            class="flex h-8 w-8 items-center justify-center rounded-full bg-app-card text-app-text-strong hover:bg-app-card-raised disabled:opacity-30"
+            title="Voltar (Alt+←)"
+            aria-label="Voltar"
+            :disabled="nav.stack.length < 2"
+            @click="back"
+          >
+            <Icon name="back" />
+          </button>
+        </div>
+        <main class="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-6" :key="routeKey(route) + version">
           <div v-if="status.needs_relogin" class="mb-4 flex items-center gap-3 rounded-app bg-app-accent-soft p-3 text-sm text-app-text-strong">
             <span class="flex-1">Entre de novo no Spotify para liberar curtir músicas, tocadas recentemente e mais ouvidas.</span>
             <button class="rounded-app bg-app-accent px-3 py-1 font-semibold text-app-on-accent disabled:opacity-50" :disabled="relogging" @click="relogin">
@@ -149,6 +157,7 @@ async function logout() {
           <EqPage v-else-if="route.name === 'eq'" />
           <SettingsPage v-else @logout="logout" />
         </main>
+        </div>
       </div>
 
       <PlayerBar @error="notify($event, true)" />

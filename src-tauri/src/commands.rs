@@ -77,11 +77,7 @@ async fn player_call(app: AppHandle, method: Method, path: &'static str, mut que
         if (200..300).contains(&status) {
             Ok(())
         } else {
-            if status == 404 {
-                return Err(player::GONE.into());
-            }
-            let msg = resp["error"]["message"].as_str().unwrap_or("");
-            Err(format!("Spotify respondeu HTTP {status} {msg}"))
+            Err(player::http_error(status, &resp))
         }
     })
     .await
@@ -113,7 +109,7 @@ pub async fn transfer_here(app: AppHandle) -> Result<(), String> {
         let cid = state.client_id().ok_or("sem Client ID")?;
         let device = state.device_id.lock().unwrap().clone().ok_or("o player ainda está conectando")?;
         let (status, resp) = state.spotify.api(&cid, Method::PUT, "/me/player", &[], Some(json!({ "device_ids": [device], "play": true })))?;
-        if (200..300).contains(&status) { Ok(()) } else { Err(format!("HTTP {status} {}", resp["error"]["message"].as_str().unwrap_or(""))) }
+        if (200..300).contains(&status) { Ok(()) } else { Err(player::http_error(status, &resp)) }
     })
     .await
 }

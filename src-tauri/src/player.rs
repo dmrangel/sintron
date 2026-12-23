@@ -18,6 +18,14 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const PLAYER_PORT: u16 = 8891;
 /// O Spotify não achou o nosso dispositivo (player fechou ou ainda está voltando).
 pub const GONE: &str = "o player ainda não está pronto; tente de novo em alguns segundos";
+
+/// Mensagem para uma resposta de erro dos comandos `/me/player`.
+pub fn http_error(status: u16, resp: &Value) -> String {
+    match status {
+        404 => GONE.into(),
+        _ => format!("Spotify respondeu HTTP {status} {}", resp["error"]["message"].as_str().unwrap_or("")),
+    }
+}
 // O nome do dispositivo ("Sintron") fica na página do player.
 const PAGE: &str = include_str!("../player/player.html");
 
@@ -181,18 +189,18 @@ pub fn supervise(app: AppHandle) {
 /// 17/11/2026) e o servidor de licença do Spotify responde 403 para ele (faixas pulando); o embutido
 /// no Edge (4.10.3050.1) funciona. Remove a pasta baixada e põe um ARQUIVO vazio com o mesmo nome:
 /// o component updater não consegue instalar e o Edge segue com o embutido.
-fn pin_bundled_widevine(app: &AppHandle, profile: &std::path::Path) {
+fn pin_bundled_widevine(profile: &std::path::Path, log: impl Fn(&str)) {
     let p = profile.join("WidevineCdm");
     if p.is_dir() {
         match std::fs::remove_dir_all(&p) {
-            Ok(()) => log_line(app, "Widevine baixado no perfil removido (usando o embutido no Edge)"),
-            Err(e) => log_line(app, &format!("não removi {}: {e}", p.display())),
+            Ok(()) => log("Widevine baixado no perfil removido (usando o embutido no Edge)"),
+            Err(e) => log(&format!("não removi {}: {e}", p.display())),
         }
     }
     if !p.exists() {
         let _ = std::fs::create_dir_all(profile);
         if let Err(e) = std::fs::write(&p, b"") {
-            log_line(app, &format!("não criei o bloqueio do Widevine: {e}"));
+            log(&format!("não criei o bloqueio do Widevine: {e}"));
         }
     }
 }
@@ -206,7 +214,7 @@ pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
     }
     let exe = edge_path().ok_or("Microsoft Edge não encontrado")?;
     let profile = config::local_dir().join("edge-profile");
-    pin_bundled_widevine(app, &profile);
+    pin_bundled_widevine(&profile, |m| log_line(app, m));
     let mut cmd = Command::new(exe);
     cmd.arg(format!("--app=http://127.0.0.1:{PLAYER_PORT}/"))
         .arg(format!("--user-data-dir={}", profile.display()))
@@ -290,7 +298,37 @@ pub fn start_server(app: AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Watch;
+    use super::*;
+
+    /// 23/12/2026: com o player fechado, a UI mostrava "HTTP 404 Device not found".
+    #[test]
+    fn player_sumido_tem_mensagem_clara() {
+        let v = json!({ "error": { "status": 404, "message": "Device not found" } });
+        assert_eq!(http_error(404, &v), GONE);
+        assert_eq!(http_error(500, &json!({ "error": { "message": "x" } })), "Spotify respondeu HTTP 500 x");
+    }
+
+    /// 17/11/2026: o Widevine baixado pelo Edge leva 403 na licença e as faixas pulam.
+    #[test]
+    fn widevine_baixado_e_bloqueado() {
+        let profile = std::env::temp_dir().join(format!("sintron_wv_{}", std::process::id()));
+        let wv = profile.join("WidevineCdm");
+        std::fs::create_dir_all(wv.join("4.10.3112.0")).unwrap();
+        pin_bundled_widevine(&profile, |_| ());
+        assert!(wv.is_file(), "a pasta baixada vira um arquivo, que o Edge não consegue substituir");
+        pin_bundled_widevine(&profile, |_| ());
+        assert!(wv.is_file());
+        std::fs::remove_dir_all(&profile).unwrap();
+    }
+
+    /// Sem as primeiras a música não começa com a janela escondida; a última desliga o Widevine inteiro.
+    #[test]
+    fn flags_do_edge() {
+        for f in ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--window-position=-32000,-32000"] {
+            assert!(EDGE_FLAGS.contains(&f), "{f}");
+        }
+        assert!(!EDGE_FLAGS.contains(&"--disable-component-update"));
+    }
 
     #[test]
     fn troca_de_processo_nao_e_queda() {

@@ -1,14 +1,31 @@
 <script setup lang="ts">
-import { attempt, go, lib, type Item } from "../library";
+import { watch } from "vue";
+import { attempt, checkLikes, go, lib, likes, type Item } from "../library";
 import { fmtTime, player } from "../player";
 import Icon from "./Icon.vue";
+import LikeButton from "./LikeButton.vue";
 
 const props = defineProps<{
   items: Item[];
   /** Álbum/playlist: toca o contexto a partir da faixa. Sem contexto, toca a própria lista. */
   context?: string;
   hideAlbum?: boolean;
+  /** Lista das próprias curtidas: não precisa consultar o Spotify. */
+  allLiked?: boolean;
 }>();
+
+// Só as faixas novas de cada página; descurtir aqui mantém a linha na tela, para poder desfazer.
+const seen = new Set<string>();
+watch(
+  () => props.items.map((t) => t.uri),
+  (uris) => {
+    const fresh = uris.filter((u) => !seen.has(u));
+    fresh.forEach((u) => seen.add(u));
+    if (props.allLiked) fresh.forEach((u) => likes.set(u, true));
+    else checkLikes(fresh);
+  },
+  { immediate: true },
+);
 
 function play(i: number) {
   const t = props.items[i];
@@ -61,12 +78,16 @@ const isCurrent = (t: Item) => player.state?.track?.uri === t.uri;
       >
         {{ t.album.name }}
       </button>
+      <span class="flex w-5 shrink-0" :class="{ 'opacity-0 focus-within:opacity-100 group-hover:opacity-100': !likes.get(t.uri) }">
+        <LikeButton :uri="t.uri" />
+      </span>
       <button
         class="text-app-text-muted opacity-0 hover:text-app-text-strong focus-visible:opacity-100 group-hover:opacity-100"
         title="Adicionar à fila"
         aria-label="Adicionar à fila"
         :disabled="!t.playable"
         @click.stop="attempt(() => lib.queueAdd(t.uri), 'Adicionada à fila')"
+        @dblclick.stop
       >
         <Icon name="plus" />
       </button>
