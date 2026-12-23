@@ -3,6 +3,7 @@
 
 mod commands;
 mod config;
+mod desktop;
 mod dsp;
 mod dsp_commands;
 mod library;
@@ -19,6 +20,7 @@ pub struct AppState {
     /// device_id do Web Playback SDK (None enquanto o player não está pronto).
     pub device_id: Mutex<Option<String>>,
     pub edge: Mutex<Option<player::Edge>>,
+    pub desktop: desktop::Desktop,
 }
 
 impl AppState {
@@ -35,16 +37,26 @@ fn main() {
         dsp: dsp::Dsp::new(),
         device_id: Mutex::new(None),
         edge: Mutex::new(None),
+        desktop: Default::default(),
     };
 
     tauri::Builder::default()
+        // Tem de ser o primeiro: abrir de novo só avisa o que já está aberto e encerra aqui.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| desktop::second_instance(app, &args)))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::Builder::new().arg(desktop::HIDDEN).app_name("Sintron").build())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .setup(|app| {
+            // Pediram para encerrar e não havia nenhum aberto.
+            if std::env::args().any(|a| a == desktop::QUIT) {
+                std::process::exit(0);
+            }
             let handle = app.handle().clone();
             player::start_server(handle.clone())?;
             dsp::start(handle.clone());
             player::supervise(handle.clone());
+            desktop::start(&handle)?;
             use tauri::Manager;
             let st = handle.state::<AppState>();
             if st.client_id().is_some() && st.spotify.logged_in() {
@@ -53,6 +65,13 @@ fn main() {
                 }
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if desktop::hide_on_close(window) {
+                    api.prevent_close();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_status,
@@ -68,6 +87,9 @@ fn main() {
             commands::prev,
             commands::seek,
             commands::set_volume,
+            desktop::desktop_get,
+            desktop::desktop_set,
+            desktop::desktop_recording,
             library::lib_profile,
             library::lib_search,
             library::lib_playlists,
@@ -93,6 +115,8 @@ fn main() {
             dsp_commands::dsp_set_enabled,
             dsp_commands::dsp_status,
             dsp_commands::dsp_set_volume,
+            dsp_commands::audio_outputs,
+            dsp_commands::set_audio_output,
             dsp_commands::autoeq_parse,
             dsp_commands::race_info,
             dsp_commands::preset_list,

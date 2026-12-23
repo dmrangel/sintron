@@ -19,12 +19,11 @@ const { s, more } =
     : r.name === "album"
       ? usePaged(`album:${r.id}`, async (o) => {
           const d = await lib.album(r.id, o);
-          albumInfo.set(r.id, d.info);
-          return d.page;
+          return { ...d.page, info: d.info };
         })
       : usePaged("liked", lib.liked);
 
-const head = computed(() => info.value ?? (r.name === "album" && s.items.length ? (albumInfo.get(r.id) ?? null) : null));
+const head = computed(() => info.value ?? s.info ?? null);
 const title = computed(() => (r.name === "liked" ? "Músicas curtidas" : (head.value?.name ?? "")));
 const context = computed(() => (r.name === "liked" ? undefined : head.value?.uri));
 
@@ -44,12 +43,6 @@ const status = computed(() => {
 });
 const savable = computed(() => (head.value && canSave(head.value) ? head.value : null));
 watch(savable, (i) => i && checkLikes([songOf(i)]), { immediate: true });
-</script>
-
-<script lang="ts">
-// Guardado fora da instância: a lista pode vir do cache sem chamar o Spotify de novo.
-import type { Item as AlbumItem } from "../library";
-const albumInfo = new Map<string, AlbumItem>();
 </script>
 
 <template>

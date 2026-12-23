@@ -12,23 +12,25 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 # Regras
 - Todo erro encontrado (pelo usuário ou em teste) ganha um teste automático que falharia com ele, no mesmo
   commit da correção: `npm test` (UI, em tests/), `cargo test` (src-tauri) ou, se depende de janela ou
-  processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca).
+  processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca; --midia toca ~10 s de música).
   Antes de cada commit: `npm test`, `npm run typecheck` e `cargo test`.
 - Nunca implementar download, cache offline ou gravação de faixas. A captura do VB-CABLE é só
-  para DSP e análise em memória (FFT); nada de áudio vai para disco.
+  para o DSP; nada de áudio vai para disco. Sem visualizador (decisão do usuário e regra do Spotify).
 - O librespot foi descartado (o Spotify recusa a chave de áudio desta conta, librespot#1649).
   Não reintroduzir sem evidência nova. Registro em spikes/arquivo/librespot/.
 - Antes de usar qualquer endpoint da Web API, recurso do SDK ou config do CamillaDSP, conferir a
   documentação atual: o Spotify restringiu o modo de desenvolvimento em 2024 e 2026
   (hoje nível "Personal"). Limites conferidos em 23/12/2026 no topo de src-tauri/src/library.rs.
   Versão fixada: CamillaDSP 4.1.3 (não usar 5.0-beta).
+- Cota da Web API: vale para a conta de desenvolvedor inteira e busca de vários itens conta um por item. Não ler listas inteiras
+  ao abrir o app; depois de um 429, spotify.rs não chama o endpoint até o Retry-After acabar.
 - OAuth: Authorization Code com PKCE. Redirect em http://127.0.0.1:<porta>/callback
   (o Spotify não aceita `localhost`).
 - Áudio: o msedge.exe do player toca no "CABLE Input (VB-Audio Virtual Cable)" (preferência por
   executável no Mixer de volume); o CamillaDSP captura "CABLE Output" via WASAPI shared com
-  enable_rate_adjust + AsyncSinc e toca na saída padrão (`device: null`, que acompanha a troca de
-  saída sozinho). Valores validados: chunksize 1024, target_level 1024 (spikes/fase0/vbcable.yml).
-  WASAPI shared exige samplerate igual ao formato padrão de cada dispositivo (hoje 48000 Hz).
+  enable_rate_adjust + AsyncSinc. Ele só resolve a saída ao abrir (`device: null` não acompanha fone que sai e
+  volta): dsp/output.rs vigia as saídas e manda o nome e a taxa da certa. Valores validados: chunksize 1024, target_level 1024 (spikes/fase0/vbcable.yml).
+  WASAPI shared exige samplerate igual ao formato padrão de cada dispositivo (cabo 48000 Hz; o da saída é lido na hora).
 - Toolchain Rust: MSVC. Shell para pipes binários: cmd ou PowerShell 7+, nunca PowerShell 5.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.

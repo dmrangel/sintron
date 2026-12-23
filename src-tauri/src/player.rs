@@ -43,6 +43,7 @@ const EDGE_FLAGS: &[&str] = &[
     "--disable-renderer-backgrounding",
     "--disable-background-timer-throttling",
     // Não usar --disable-component-update: ele desliga o Widevine inteiro (initialization_error).
+    // HardwareMediaKeyHandling: quem responde às teclas de mídia é o Sintron (desktop.rs), não o Edge.
     // Economia de RAM (ram_bench.py, 17/11/2026).
     "--disable-gpu",
     "--disable-gpu-compositing",
@@ -53,7 +54,7 @@ const EDGE_FLAGS: &[&str] = &[
     "--disable-breakpad",
     "--no-pings",
     "--disable-site-isolation-trials",
-    "--disable-features=Translate,msEdgeShopping,msWalletCheckout,msEdgeSidebarV2,msEdgeCollections,msEdgeFeaturesSearchIndexer,IsolateOrigins,site-per-process,CalculateNativeWinOcclusion",
+    "--disable-features=Translate,msEdgeShopping,msWalletCheckout,msEdgeSidebarV2,msEdgeCollections,msEdgeFeaturesSearchIndexer,IsolateOrigins,site-per-process,CalculateNativeWinOcclusion,HardwareMediaKeyHandling",
 ];
 
 fn edge_path() -> Option<PathBuf> {
@@ -167,6 +168,7 @@ pub fn supervise(app: AppHandle) {
             }
             if died {
                 *state.device_id.lock().unwrap() = None;
+                crate::desktop::on_state(&app, &Value::Null);
                 let _ = app.emit("player-state", json!({ "device_id": null, "ready": false, "active": false, "paused": true,
                     "position": 0, "duration": 0, "ts": 0, "shuffle": false, "repeat": 0, "track": null }));
                 log_line(&app, &format!("o Edge do player fechou; reabrindo em {} s", backoff.as_secs()));
@@ -279,6 +281,7 @@ pub fn start_server(app: AppHandle) -> Result<(), String> {
                         if v["ready"] == Value::Bool(false) {
                             *state.device_id.lock().unwrap() = None;
                         }
+                        crate::desktop::on_state(&app, &v);
                         let _ = app.emit("player-state", v);
                     }
                     respond(req, 204, Vec::new(), "text/plain");
@@ -328,6 +331,10 @@ mod tests {
             assert!(EDGE_FLAGS.contains(&f), "{f}");
         }
         assert!(!EDGE_FLAGS.contains(&"--disable-component-update"));
+        // 23/12/2026: o Edge escondido aparecia no Windows como o dono da mídia ("MSEdge.127.0.0.1").
+        // O Chromium só considera o último --disable-features: tudo tem de ficar num só.
+        let off: Vec<_> = EDGE_FLAGS.iter().filter(|f| f.starts_with("--disable-features=")).collect();
+        assert!(off.len() == 1 && off[0].contains("HardwareMediaKeyHandling"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import DesktopSettings from "../components/DesktopSettings.vue";
 import PlayerLog from "../components/PlayerLog.vue";
 import { attempt } from "../library";
 import { api } from "../player";
@@ -33,6 +34,8 @@ async function playUri() {
       </button>
     </div>
   </section>
+
+  <DesktopSettings />
 
   <section class="mb-4 rounded-app-lg bg-app-card p-5">
     <h2 class="mb-3 font-semibold text-app-text-strong">Tocar um link do Spotify</h2>

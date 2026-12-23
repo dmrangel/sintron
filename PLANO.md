@@ -10,7 +10,7 @@ Player desktop leve para Windows que toca músicas do Spotify (conta Premium) co
 
 1. **Estabilidade e leveza:** substituir o app oficial (que trava nesta máquina) por um app próprio. Meta de memória: < 250 MB com a UI aberta e tocando (inclui o processo Widevine do WebView2, ~55 MB).
 2. **Som:** os efeitos do Neutron Music Player: EQ paramétrico e gráfico, correção AutoEQ, pré-amplificação, compressor/limitador, crossfeed para fones, Ambiophonic R.A.C.E. para caixas, loudness, alinhamento de tempo e outros (lista em "Efeitos de DSP").
-3. **Visual:** temas customizáveis (CSS), visualizador de áudio em tempo real.
+3. **Visual:** temas customizáveis (CSS).
 4. **Portabilidade futura:** o formato de presets de DSP deve ser independente da plataforma, para ser reaproveitado num futuro projeto Android separado.
 
 ## Fora do escopo
@@ -30,13 +30,13 @@ Player desktop leve para Windows que toca músicas do Spotify (conta Premium) co
 │  Frontend (WebView2)                     Backend Rust                │
 │  ┌────────────────────────────┐         ┌──────────────────────────┐ │
 │  │ UI + temas CSS             │◄─events─┤ OAuth PKCE + tokens      │ │
-│  │ Editor de EQ, Visualizador │─invoke─►│ Cliente Web API          │ │
+│  │ Editor de EQ               │─invoke─►│ Cliente Web API          │ │
 │  │ Controles de reprodução    │         │ Servidor local (página   │ │
 │  └────────────────────────────┘         │  do player + /token)     │ │
 │                                         │ Processo Edge --app      │ │
 │                                         │ Processo CamillaDSP      │ │
 │                                         │ Cliente WebSocket (DSP)  │ │
-│                                         │ Captura p/ FFT ──────────┼─► visualizador
+│                                         │ Mídia, bandeja, atalhos  │ │
 │                                         └────────────┬─────────────┘ │
 └──────────────────────────────────────────────────────┼───────────────┘
                                                        │ inicia/encerra
@@ -341,7 +341,7 @@ volume/loudness → limiter.
 
 Não são DSP no nosso caso: gapless e crossfade (controlados pelo Spotify), ReplayGain/normalização
 (o Spotify normaliza no servidor; conferir se o SDK expõe), bit-perfect, DSD, Chromecast/UPnP
-(fora do escopo). Analisadores de espectro/RMS entram no visualizador da Fase 4.
+(fora do escopo). Analisadores de espectro ficam fora, como o visualizador.
 
 **Critérios de aceite dos efeitos (junto com a Fase 2):**
 - [ ] Cada efeito liga/desliga ao vivo via WebSocket, sem cortar a música.
@@ -397,12 +397,16 @@ Limites da Web API lidos na documentação em 23/12/2026 (nível "Personal", ant
 - O login vale 6 meses a partir da autorização (regra de jun/2026); renovar o token não estende esse prazo.
 - Cota por conta de desenvolvedor, sem número publicado: a UI guarda respostas em memória por alguns minutos.
 
-### Fase 4: Visualizador e polimento
+### Fase 4: Integração com o Windows
 
-1. Capturar o áudio do "CABLE Output" em paralelo ao CamillaDSP (WASAPI shared aceita vários clientes de captura), calcular a FFT (crate `rustfft`) e emitir eventos Tauri a ~30–60 fps. Só análise em memória, nada é gravado.
-2. Visualizador no frontend (canvas/WebGL).
-3. Integração com as mídias do Windows (SMTC: teclas de mídia e overlay de volume; o SDK tem `enableMediaSession`).
-4. Bandeja do sistema, atalhos globais e inicialização com o Windows (opcional).
+1. **Teclas de mídia (SMTC, crate `souvlaki`):** o Sintron registra a sessão com título, artista, capa e posição. O Edge do player deixa de aparecer como dono da mídia (`HardwareMediaKeyHandling` desligado).
+2. **Bandeja:** fechar a janela esconde e a música continua (há opção para encerrar). Abrir de novo traz a mesma janela (instância única). `--sair` encerra o que estiver aberto.
+3. **Atalhos globais:** editáveis, desligados por padrão, com aviso quando outro programa já usa a tecla.
+4. **Abrir com o Windows:** desligado por padrão; abre só na bandeja (`--bandeja`).
+
+O visualizador saiu do plano (ver Registro de decisões).
+
+**Aceite:** `player_window_test.py` nos três modos (normal, `--troca`, `--midia`) e RAM medida.
 
 ---
 
@@ -416,7 +420,7 @@ Limites da Web API lidos na documentação em 23/12/2026 (nível "Personal", ant
 | Termos de desenvolvedor: "modificar/alterar" e "capturar" o stream | App de desenvolvedor suspenso | Uso pessoal, nada gravado, nada distribuído. Risco baixo, mas não zero. |
 | O roteamento por app é por executável (`msedge.exe`) | Se o usuário abrir o Edge para navegar, esse áudio também passa pelo DSP | Aceito (o usuário usa o Opera). Alternativas se incomodar: `setSinkId` injetado no iframe do SDK via CDP, ou Chrome `--app`. |
 | ~~Clock do VB-CABLE diferente do da placa~~ | ~~Estalos periódicos~~ | **Resolvido no Spike B:** rate adjust + AsyncSinc mantém 0 underrun com música (fator 0,99975–1,00008). |
-| ~~Mudança de dispositivo de saída~~ | ~~CamillaDSP perde a saída~~ | **Resolvido no Spike B:** com `device: null` o Windows move o fluxo sozinho. Continua valendo detectar erro e reiniciar o sidecar como rede de segurança (ex.: dispositivo removido em modo exclusivo). |
+| ~~Mudança de dispositivo de saída~~ | ~~CamillaDSP perde a saída~~ | **Resolvido em 23/12/2026** por `dsp/output.rs` (o `device: null` não bastava quando o fone voltava). Continua valendo detectar erro e reiniciar o sidecar como rede de segurança (ex.: dispositivo removido em modo exclusivo). |
 | Mudança de dispositivo de áudio no Windows (fone conectado/desconectado) | CamillaDSP perde a saída | Detectar o erro e reiniciar o sidecar com o dispositivo novo. |
 | Qualidade limitada a AAC 256 | Teto de qualidade abaixo do app oficial | Aceito: o objetivo é DSP e estabilidade, não lossless. |
 
@@ -451,7 +455,12 @@ Limites da Web API lidos na documentação em 23/12/2026 (nível "Personal", ant
 | 2026-12-23 | **O app passa a se chamar Sintron** (antes Spotron). | As regras de desenvolvedor do Spotify (VI.2) pedem nome que não comece com "Spot" nem se confunda com Spotify. "Equalify" (já é um equalizador para Spotify) e "Neutrify" (lembra o Neutron) foram descartados. `config::migrate_from_spotron` leva login, presets e perfil para as pastas novas. |
 | 2026-12-23 | Letras: só um botão que abre a tela de letra do Spotify no navegador. | A LRCLIB tinha letra sincronizada para as 5 músicas testadas, mas a regra III.5 proíbe integrar letras de outro serviço. |
 | 2026-12-23 | **Soloist (player oficial sem janela) em espera; o Edge continua.** Spike em `spikes/soloist/`, versão 2.1.1.8 no Windows. | Funcionou: toca direto no "CABLE Input" (`--audio-device`), sinal no CamillaDSP sem clipping nem avisos no log, ~40-45 MB contra 216 MB do Edge, play/pause pela Web API e play/pause/seek pelo WebSocket local. **Impedimento: qualidade presa em "high" (~160 kbps Vorbis)**, abaixo do AAC 256 do Edge; relatado em spotify/soloist#3 (aberta) por usuários de Linux, macOS e Windows, em alguns desde 17/12/2026. Lossless não aparece para esta conta. Não testado: voltar logado após reiniciar, atualização da build (vence em 90 dias). Reavaliar quando a issue for resolvida: `soloist_spike.py medir` mostra a qualidade. |
-| 2026-12-23 | Rever o visualizador antes da Fase 4. | A política de desenvolvedor vigente a partir de 07/01/2027 restringe analisar o conteúdo e sincronizá-lo com visuais; a FFT pode cair aí. EQ não é citado: segue zona cinzenta. |
+| 2026-12-23 | **Cópia da última versão das telas** (`src/copies.ts`, 7 dias, só texto e links), mostrada com aviso quando a cota acaba; `api.log` registra cada pedido. | O Spotify pediu até 19 h de espera e só Playlists abria. |
+| 2026-12-23 | **Menos pedidos à Web API**: a lista de curtidas fica guardada (`localStorage`) e só a primeira página é lida ao abrir; o 429 pausa o endpoint até o `Retry-After`. | A cota do Spotify acabou (`QUOTA_EXCEEDED`). O app relia todas as curtidas a cada abertura. O tamanho da cota não é publicado. |
+| 2026-12-23 | **O Sintron escolhe a saída do CamillaDSP** (`dsp/output.rs`) e há um menu de saídas no ícone de volume. | O fone foi desconectado e reconectado e o som ficou nos alto-falantes: o CamillaDSP reiniciou na saída que restava e só resolve `device: null` ao abrir. Isso corrige a conclusão do Spike B. Troca ao vivo por `SetConfigJson` testada entre fones, HDMI e alto-falantes, sem cair. |
+| 2026-12-23 | **Fase 4 implementada.** RAM tocando: 371 MB privados (Edge 210, interface 134, app 12, CamillaDSP 5), contra 395 MB na Fase 2. | `player_window_test.py` passou nos três modos, com o Windows mostrando a sessão `sintron.exe`. Perfil novo, medido poucos segundos após abrir. Atalhos globais e abertura com o Windows: a conferir pelo usuário. |
+| 2026-12-23 | **Visualizador fora do plano.** Do Spotifast (egui, librespot/Soloist) aproveitamos só teclas de mídia, bandeja, atalhos e abrir com o Windows. | O usuário não quer: "pra mim o Spotify é app de SOM". A política do Spotify também proíbe analisar o conteúdo e sincronizá-lo com visuais. Rádio e mixes dependem de consultas internas; Sonos e Chromecast tocariam sem o DSP. |
+| 2026-12-23 | ~~Rever o visualizador antes da Fase 4.~~ | A política de desenvolvedor vigente a partir de 07/01/2027 restringe analisar o conteúdo e sincronizá-lo com visuais; a FFT pode cair aí. EQ não é citado: segue zona cinzenta. |
 | 2026-11-17 | **Fase 2 concluída.** Volume do app = volume principal do CamillaDSP; efeitos do Neutron implementados (exceto os opcionais da Fase 4). RAM 395 MB. | Critérios testados pelo usuário; configs validadas pelo CamillaDSP. |
 | 2026-11-17 | Janela do Edge do player sem botão na barra de tarefas (WS_EX_TOOLWINDOW). | O usuário via dois ícones (Sintron + globo do Edge). |
 | 2026-11-17 | VB-CABLE continua obrigatório. | O áudio é DRM e sai do Edge direto para um dispositivo: sem cabo não há onde inserir o DSP. Captura por processo tocaria o som em dobro; processar na página não funciona com EME; driver próprio exige assinatura. Facilitar depois: detectar o cabo e rotear o Edge sozinho (interface não documentada IAudioPolicyConfigFactory). |

@@ -1,5 +1,5 @@
-import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, expect, test, vi } from "vitest";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { nextTick } from "vue";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -19,6 +19,8 @@ const track = (n: number, name = `Faixa ${n}`): Item => ({
 const playlist = (owner: string): Item => ({ ...track(0, `De ${owner}`), kind: "playlist", id: owner, uri: `spotify:playlist:${owner}`, owner });
 const sent = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
 let queue: Item[] = [];
+// Uma fila de outro teste ainda montada também reagiria à troca de faixa.
+enableAutoUnmount(afterEach);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -93,7 +95,6 @@ test("arrastar pela alça move a linha e a troca de faixa no meio não desfaz", 
   await vi.advanceTimersByTimeAsync(1000);
   expect(sent("play_tracks")[0].uris).toEqual([3, 4, 2].map(uri));
   vi.restoreAllMocks();
-  w.unmount();
 });
 
 test("ordem nova: resto da lista de origem, sem repetir, até 100", () => {
@@ -132,7 +133,6 @@ test("o lugar é o do centro da linha segurada, mesmo pega pela beirada", async 
   expect(order()).toBe("243");
   window.dispatchEvent(new MouseEvent("pointerup"));
   vi.restoreAllMocks();
-  w.unmount();
 });
 
 test("segurar sem mover não deixa a fila recarregar nem enviar no meio do gesto", async () => {
@@ -147,5 +147,45 @@ test("segurar sem mover não deixa a fila recarregar nem enviar no meio do gesto
   expect(sent("play_tracks").map((a) => a.uris)).toEqual([[1, 2, 4, 3].map(uri)]);
   await vi.advanceTimersByTimeAsync(2000);
   expect(sent("lib_queue").length).toBe(2);
-  w.unmount();
+});
+
+// 23/12/2026: soltar a música onde ela já estava mandava a fila de novo e dava um corte no som.
+test("fila que termina na mesma ordem não é enviada nem recarregada", async () => {
+  const w = mount(QueuePage, { attachTo: document.body });
+  await flushPromises();
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 150, height: 150 } as DOMRect);
+  const dragTo = async (...ys: number[]) => {
+    await w.get("[aria-label='Mover Faixa 2']").trigger("pointerdown", { button: 0, clientY: 25 });
+    for (const clientY of ys) {
+      window.dispatchEvent(new MouseEvent("pointermove", { clientY }));
+      await nextTick();
+    }
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await vi.advanceTimersByTimeAsync(3000);
+  };
+  const counts = () => [sent("play_tracks").length, sent("lib_queue").length];
+  await dragTo(30);
+  await dragTo(120, 25);
+  expect(counts()).toEqual([0, 1]);
+  // Devolver antes do envio também cancela o que estava para ser enviado.
+  await w.get("[aria-label='Mover Faixa 4']").trigger("keydown", { key: "ArrowUp" });
+  await w.get("[aria-label='Mover Faixa 4']").trigger("keydown", { key: "ArrowDown" });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(counts()).toEqual([0, 1]);
+  // Mudou de verdade: envia.
+  await dragTo(120);
+  expect(sent("play_tracks").map((a) => a.uris)).toEqual([[1, 3, 4, 2].map(uri)]);
+  vi.restoreAllMocks();
+});
+
+test("faixa trocou durante o gesto que não mudou nada: a fila é relida ao soltar", async () => {
+  const w = mount(QueuePage, { attachTo: document.body });
+  await flushPromises();
+  await w.get("[aria-label='Mover Faixa 3']").trigger("pointerdown", { button: 0, clientY: 0 });
+  player.state = { ...player.state!, track: { ...player.state!.track!, uri: uri(2) } };
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(sent("lib_queue").length).toBe(1);
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect([sent("play_tracks").length, sent("lib_queue").length]).toEqual([0, 2]);
 });

@@ -2,6 +2,7 @@
 //! Nada disso vai para o repositório.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,6 +41,32 @@ pub fn now_secs() -> u64 {
 pub struct Config {
     /// Client ID do app de desenvolvedor do Spotify (público no fluxo PKCE).
     pub client_id: Option<String>,
+    /// Fechar a janela encerra o app, em vez de deixá-lo na bandeja.
+    #[serde(default)]
+    pub quit_on_close: bool,
+    #[serde(default)]
+    pub shortcuts: Shortcuts,
+}
+
+/// Atalhos globais por ação (ver desktop::action_of), no formato "Ctrl+Alt+KeyS". Vazio = sem atalho.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shortcuts {
+    pub enabled: bool,
+    pub keys: BTreeMap<String, String>,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        let keys = [
+            ("toggle", "Ctrl+Alt+Space"),
+            ("next", "Ctrl+Alt+ArrowRight"),
+            ("previous", "Ctrl+Alt+ArrowLeft"),
+            ("volume_up", "Ctrl+Alt+ArrowUp"),
+            ("volume_down", "Ctrl+Alt+ArrowDown"),
+            ("show", "Ctrl+Alt+KeyS"),
+        ];
+        Self { enabled: false, keys: keys.map(|(a, k)| (a.into(), k.into())).into() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,7 +115,13 @@ pub fn delete_tokens() {
 
 #[cfg(test)]
 mod tests {
-    use super::move_dir;
+    use super::{move_dir, Config, Shortcuts};
+
+    #[test]
+    fn config_antiga_continua_valendo() {
+        let c: Config = serde_json::from_str(r#"{ "client_id": "abc" }"#).unwrap();
+        assert_eq!((c.client_id.as_deref(), c.quit_on_close, c.shortcuts), (Some("abc"), false, Shortcuts::default()));
+    }
 
     #[test]
     fn migracao_nao_sobrescreve() {

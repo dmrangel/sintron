@@ -41,6 +41,36 @@ pub async fn dsp_set_volume(app: AppHandle, percent: f64) -> Result<(), String> 
     blocking(move || app.state::<AppState>().dsp.set_volume(percent)).await
 }
 
+#[derive(serde::Serialize)]
+pub struct Outputs {
+    /// None = acompanhar a padrão do Windows.
+    chosen: Option<String>,
+    current: Option<String>,
+    list: Vec<dsp::output::Output>,
+}
+
+#[tauri::command]
+pub async fn audio_outputs(app: AppHandle) -> Result<Outputs, String> {
+    blocking(move || {
+        let dsp = &app.state::<AppState>().dsp;
+        let list = dsp::output::list().map_err(|e| format!("não listei as saídas de áudio: {e}"))?;
+        let chosen = dsp.settings.lock().unwrap().devices.playback_device.clone();
+        Ok(Outputs { chosen, current: dsp.current_output(), list: dsp::output::choices(list) })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_audio_output(app: AppHandle, name: Option<String>) -> Result<(), String> {
+    blocking(move || {
+        let dsp = &app.state::<AppState>().dsp;
+        dsp.settings.lock().unwrap().devices.playback_device = name;
+        dsp.refresh_output(false);
+        dsp.apply()
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn dsp_status(app: AppHandle) -> Result<DspStatus, String> {
     blocking(move || Ok(app.state::<AppState>().dsp.status())).await

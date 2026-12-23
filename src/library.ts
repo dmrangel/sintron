@@ -1,6 +1,7 @@
 // Navegação e biblioteca (espelha src-tauri/src/library.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { computed, reactive, ref, shallowReactive, watch } from "vue";
+import { clearCopies, copyInstead, copyNotice, removeFromCopies, saveCopy } from "./copies";
 
 export interface Ref {
   id: string;
@@ -23,6 +24,8 @@ export interface Page {
   items: Item[];
   total: number;
   next: number | null;
+  /** O próprio álbum. */
+  info?: Item;
 }
 export type SearchKind = "track" | "artist" | "album" | "playlist";
 export type SearchResult = Record<"tracks" | "artists" | "albums" | "playlists", Page>;
@@ -58,19 +61,30 @@ export const lib = {
 
 // Cache curto em memória: voltar para uma tela não gasta a cota do Spotify de novo.
 const cache = new Map<string, { at: number; value: Promise<unknown> }>();
-export function cached<T>(key: string, load: () => Promise<T>, ttlMs = 5 * 60_000): Promise<T> {
+/** `copy`: sem cota, mostra a última versão guardada ("show" avisa na tela, "quiet" não, "no" devolve o erro). */
+export function cached<T>(key: string, load: () => Promise<T>, ttlMs = 5 * 60_000, copy: "show" | "quiet" | "no" = "show"): Promise<T> {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
-  const value = load();
-  cache.set(key, { at: Date.now(), value });
-  value.catch(() => cache.delete(key));
-  return value;
+  let value = hit?.value as Promise<T>;
+  if (!hit || Date.now() - hit.at >= ttlMs) {
+    const mine = session;
+    value = load();
+    cache.set(key, { at: Date.now(), value });
+    value.then(
+      // A busca muda a cada letra: não vale guardar. Se saiu da conta no meio, também não.
+      (v) => mine === session && !key.startsWith("search:") && saveCopy(key, v),
+      () => cache.delete(key),
+    );
+  }
+  return copy === "no" ? value : value.catch((e) => copyInstead<T>(key, e, copy === "quiet"));
 }
 export function forget(prefix = "") {
   for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
   if (!prefix) {
     likes.clear();
     versions.clear();
+    localStorage.removeItem(LIKED);
+    clearCopies();
+    copyNotice.value = null;
     indexedAt = null;
     session++;
   }
@@ -122,29 +136,82 @@ export function markLiked(songs: Song[]) {
   }
 }
 
-// Lê a lista de curtidas uma vez por sessão, devagar: só ela mostra que outra versão foi curtida.
+// A lista de curtidas mostra que outra versão da música foi curtida. Ler tudo custa um pedido a cada 50
+// músicas, então ela fica guardada e, ao abrir o app, a primeira página basta para saber o que mudou.
+const LIKED = "liked-index";
+interface LikedIndex {
+  total: number;
+  /** Mais recentes primeiro, como no Spotify. */
+  songs: Song[];
+}
+function readIndex(): LikedIndex | null {
+  try {
+    return JSON.parse(localStorage.getItem(LIKED) ?? "null");
+  } catch {
+    return null;
+  }
+}
+function saveIndex(x: LikedIndex) {
+  try {
+    localStorage.setItem(LIKED, JSON.stringify(x));
+  } catch {
+    // Sem espaço: na próxima vez lê tudo de novo.
+  }
+}
+/** A lista guardada com as novidades da primeira página, ou null se algo mais mudou e é preciso ler tudo. */
+function catchUp(old: LikedIndex | null, p: Page): LikedIndex | null {
+  const first = old?.songs[0]?.uri;
+  const added = p.items.findIndex((i) => i.uri === first);
+  if (!old || added < 0 || p.total !== old.total + added) return null;
+  if (!p.items.slice(added).every((i, n) => i.uri === old.songs[n]?.uri)) return null;
+  return { total: p.total, songs: [...p.items.slice(0, added).map(songOf), ...old.songs] };
+}
+/** Curtiu ou descurtiu aqui: a lista guardada acompanha. */
+function editIndex(s: Song, uris: string[], liked: boolean) {
+  const x = readIndex();
+  if (!x || !isTrack(s.uri)) return;
+  const songs = x.songs.filter((o) => !uris.includes(o.uri));
+  const total = x.total - (x.songs.length - songs.length);
+  saveIndex(liked ? { total: total + 1, songs: [s, ...songs] } : { total, songs });
+}
+
 let indexedAt: number | null = null;
 let session = 0;
 async function indexLiked() {
   if (indexedAt !== null && Date.now() - indexedAt < 60_000) return;
   indexedAt = Infinity;
   const mine = session;
-  try {
-    for (let offset: number | null = 0, n = 0; offset !== null && n < 200; n++) {
-      const at: number = offset;
-      const p = await cached(`liked:${at}`, () => lib.liked(at));
-      if (mine !== session) return;
-      for (const i of p.items) {
-        remember(songOf(i));
-        // Se o usuário descurtiu durante a leitura, vale o clique.
-        if (isTrack(i.uri) && !likes.has(i.uri)) likes.set(i.uri, true);
-      }
-      offset = p.next;
-      await new Promise((r) => setTimeout(r, 400));
+  const know = (songs: Song[]) => {
+    for (const s of songs) {
+      remember(s);
+      // Se o usuário descurtiu durante a leitura, vale o clique.
+      if (isTrack(s.uri) && !likes.has(s.uri)) likes.set(s.uri, true);
     }
+  };
+  try {
+    let p = await cached("liked:0", () => lib.liked(0), undefined, "no");
+    if (mine !== session) return;
+    const known = catchUp(readIndex(), p);
+    const songs = known?.songs ?? p.items.map(songOf);
+    know(songs);
+    // Leitura completa sem pressa: abrir e fechar o app logo em seguida não gasta a cota.
+    for (let n = 1; !known && p.next !== null && n < 200; n++) {
+      await new Promise((r) => setTimeout(r, n === 1 ? 60_000 : 1500));
+      if (mine !== session) return;
+      const at: number = p.next;
+      p = await cached(`liked:${at}`, () => lib.liked(at), undefined, "no");
+      if (mine !== session) return;
+      const more = p.items.map(songOf);
+      know(more);
+      songs.push(...more);
+    }
+    const kept = songs.filter((s) => likes.get(s.uri) !== false);
+    saveIndex({ total: p.total - (songs.length - kept.length), songs: kept });
   } catch {
     // Cota ou rede: tenta de novo na próxima lista aberta, depois de 1 min.
-    if (mine === session) indexedAt = Date.now();
+    if (mine !== session) return;
+    indexedAt = Date.now();
+    know(readIndex()?.songs ?? []);
   }
 }
 
@@ -190,8 +257,11 @@ export async function toggleLike(s: Song) {
   uris.forEach((u) => likes.set(u, !was));
   const where = isTrack(s.uri) ? "das curtidas|às curtidas" : "da biblioteca|à biblioteca";
   const text = was ? `Removido ${where.split("|")[0]}` : `Adicionado ${where.split("|")[1]}`;
-  if (await attempt(() => lib.setLiked(uris, !was), text)) forget(isTrack(s.uri) ? "liked" : s.uri.includes(":album:") ? "albums" : "playlists");
-  else uris.forEach((u, n) => (before[n] === undefined ? likes.delete(u) : likes.set(u, before[n])));
+  if (await attempt(() => lib.setLiked(uris, !was), text)) {
+    forget(isTrack(s.uri) ? "liked" : s.uri.includes(":album:") ? "albums" : "playlists");
+    editIndex(s, uris, !was);
+    if (was) removeFromCopies(uris);
+  } else uris.forEach((u, n) => (before[n] === undefined ? likes.delete(u) : likes.set(u, before[n])));
   saving.delete(key);
 }
 
@@ -199,7 +269,7 @@ export async function toggleLike(s: Song) {
 export const profile = ref<Profile | null>(null);
 export async function loadProfile() {
   try {
-    profile.value = await lib.profile();
+    profile.value = await cached("profile", lib.profile, undefined, "quiet");
   } catch {
     // Sem nome e foto o menu continua funcionando.
   }
@@ -252,17 +322,18 @@ export async function attempt(fn: () => Promise<unknown>, ok?: string): Promise<
 }
 
 /** Lista paginada: carrega a primeira página e as seguintes sob demanda, sem misturar respostas antigas. */
-export function usePaged(key: string, load: (offset: number) => Promise<Page>) {
-  const s = reactive({ items: [] as Item[], total: 0, next: 0 as number | null, loading: false, error: "" });
+export function usePaged(key: string, load: (offset: number) => Promise<Page>, ttlMs?: number) {
+  const s = reactive({ items: [] as Item[], total: 0, next: 0 as number | null, loading: false, error: "", info: undefined as Item | undefined });
   async function more() {
     if (s.loading || s.next === null) return;
     s.loading = true;
     s.error = "";
     const offset = s.next;
     try {
-      const p = await cached(`${key}:${offset}`, () => load(offset));
+      const p = await cached(`${key}:${offset}`, () => load(offset), ttlMs);
       s.items.push(...p.items);
       s.total = p.total;
+      s.info = p.info ?? s.info;
       s.next = p.next;
     } catch (e) {
       s.error = String(e);

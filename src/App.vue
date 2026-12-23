@@ -6,6 +6,8 @@ import Icon from "./components/Icon.vue";
 import PlayerBar from "./components/PlayerBar.vue";
 import ProfileMenu from "./components/ProfileMenu.vue";
 import SetupCard from "./components/SetupCard.vue";
+import { copyNotice } from "./copies";
+import { recording } from "./desktop";
 import { attempt, back, forget, go, loadProfile, nav, notify, profile, routeKey, toast, type Route } from "./library";
 import ArtistPage from "./pages/ArtistPage.vue";
 import ArtistSongsPage from "./pages/ArtistSongsPage.vue";
@@ -34,6 +36,7 @@ async function refresh() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (recording.value) return;
   // Espaço é sempre tocar/pausar, mesmo com um botão em foco (o Enter continua acionando o botão).
   // A exceção é campo de texto. Só checkbox não aceita Enter, então ele também aceita (abaixo).
   const el = e.target as HTMLInputElement;
@@ -68,6 +71,10 @@ onUnmounted(() => {
 
 const ready = computed(() => player.state?.ready ?? !!status.value?.device_ready);
 const loggedIn = computed(() => !!status.value?.client_id && !!status.value?.logged_in);
+
+// O aviso é da tela que está aberta. "sync": antes de a nova tela começar a carregar.
+watch(route, () => (copyNotice.value = null), { flush: "sync" });
+const copyDate = computed(() => copyNotice.value && new Date(copyNotice.value.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }));
 
 watch(loggedIn, (on) => (on ? loadProfile() : (profile.value = null)));
 
@@ -146,6 +153,9 @@ async function logout() {
               {{ relogging ? "Aguardando o navegador…" : "Entrar de novo" }}
             </button>
           </div>
+          <p v-if="copyNotice" role="note" class="mb-4 rounded-app bg-app-card px-3 py-2 text-xs text-app-text-muted">
+            Mostrando o que foi guardado em {{ copyDate }}: {{ copyNotice.why }}.
+          </p>
           <HomePage v-if="route.name === 'home'" />
           <SearchPage v-else-if="route.name === 'search'" />
           <CollectionPage v-else-if="route.name === 'liked' || route.name === 'playlist' || route.name === 'album'" :route="route" />

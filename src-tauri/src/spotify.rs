@@ -11,8 +11,10 @@ use reqwest::blocking::Client;
 use reqwest::Method;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const REDIRECT_PORT: u16 = 8888;
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8888/callback";
@@ -29,7 +31,16 @@ pub struct Spotify {
     tokens: Mutex<Option<Tokens>>,
     /// Uma renovação por vez: duas simultâneas com o mesmo refresh token podem invalidar uma à outra.
     refreshing: Mutex<()>,
+    /// Endpoints em espera depois de um 429: insistir antes da hora só piora (regra do Spotify).
+    paused: Mutex<HashMap<String, Pause>>,
 }
+
+#[derive(Clone, Copy)]
+struct Pause {
+    until: Instant,
+    quota: bool,
+}
+
 
 /// Mensagem quando o refresh token venceu ou foi revogado (a UI volta para a tela de login).
 pub const SESSION_EXPIRED: &str = "sua sessão no Spotify expirou; entre de novo";
@@ -46,6 +57,7 @@ impl Spotify {
             http: Client::builder().timeout(Duration::from_secs(20)).build().expect("cliente HTTP"),
             tokens: Mutex::new(config::load_tokens()),
             refreshing: Mutex::new(()),
+            paused: Mutex::new(HashMap::new()),
         }
     }
 
@@ -192,6 +204,11 @@ impl Spotify {
         query: &[(&str, String)],
         body: Option<Value>,
     ) -> Result<(u16, Value), String> {
+        let endpoint = endpoint(&method, path);
+        let pause = self.paused.lock().unwrap().get(&endpoint).copied();
+        if let Some(e) = pause.and_then(|p| pause_text(p, Instant::now())) {
+            return Err(e);
+        }
         let token = self.access_token(client_id, 120)?;
         let is_get = method == Method::GET;
         let mut req = self.http.request(method, format!("{API}{path}")).bearer_auth(token).query(query);
@@ -206,15 +223,60 @@ impl Spotify {
         let retry = r.headers().get("retry-after").and_then(|h| h.to_str().ok()).map(str::to_owned);
         let text = r.text().unwrap_or_default();
         let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        log_request(&endpoint, units(query), status, retry.as_deref());
         if status == 429 {
-            return Err(match (json["error"]["reason"].as_str(), retry) {
-                (Some("QUOTA_EXCEEDED"), _) => "a cota do seu app no Spotify acabou por enquanto; tente mais tarde".into(),
-                (_, Some(s)) => format!("o Spotify pediu uma pausa; tente de novo em {s} s"),
-                _ => "o Spotify pediu uma pausa; tente de novo daqui a pouco".into(),
-            });
+            let quota = json["error"]["reason"] == "QUOTA_EXCEEDED";
+            let secs = retry.and_then(|s| s.trim().parse().ok()).unwrap_or(if quota { 600 } else { 5 });
+            let now = Instant::now();
+            // Teto de um dia: um valor absurdo não pode travar a tela (nem estourar o Instant).
+            let pause = Pause { until: now + Duration::from_secs(secs.clamp(1, 86_400)), quota };
+            self.paused.lock().unwrap().insert(endpoint, pause);
+            return Err(pause_text(pause, now).unwrap_or_default());
         }
         Ok((status, json))
     }
+}
+
+/// Quantos itens o pedido busca: o Spotify desconta a cota por item.
+fn units(query: &[(&str, String)]) -> usize {
+    query.iter().find(|(k, _)| *k == "ids").map_or(1, |(_, v)| v.split(',').count())
+}
+
+/// Um pedido por linha em api.log (hora, endpoint, itens, resposta), para saber o que gasta a cota.
+/// Sem o texto da busca, IDs nem token.
+fn log_request(endpoint: &str, units: usize, status: u16, retry: Option<&str>) {
+    let dir = config::local_dir();
+    let path = dir.join("api.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::rename(&path, dir.join("api.old.log"));
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let wait = retry.map(|s| format!(" retry-after={s}")).unwrap_or_default();
+        let _ = writeln!(f, "[{}] {endpoint} itens={units} {status}{wait}", config::now_secs());
+    }
+}
+
+/// O endpoint sem os IDs: "GET /albums/{id}/tracks" é o mesmo para qualquer álbum.
+fn endpoint(method: &Method, path: &str) -> String {
+    let is_id = |s: &str| s.len() == 22 && s.chars().all(|c| c.is_ascii_alphanumeric());
+    let shape: Vec<_> = path.split('/').map(|s| if is_id(s) { "{id}" } else { s }).collect();
+    format!("{method} {}", shape.join("/"))
+}
+
+/// Aviso com o tempo que falta, ou None se a espera acabou.
+fn pause_text(p: Pause, now: Instant) -> Option<String> {
+    let left = p.until.checked_duration_since(now).filter(|d| !d.is_zero())?.as_secs_f64().ceil() as u64;
+    let time = match left {
+        0..=90 => format!("{left} s"),
+        91..=5400 => format!("{} min", left.div_ceil(60)),
+        _ => format!("{} h", left.div_ceil(3600)),
+    };
+    Some(if p.quota {
+        format!("a cota do Spotify para esta parte do app acabou; ela volta em até {time}")
+    } else {
+        format!("o Spotify pediu uma pausa; tente de novo em {time}")
+    })
 }
 
 /// Converte links do open.spotify.com e URIs em URI do Spotify.
@@ -245,7 +307,34 @@ fn valid(kind: &str, id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_uri;
+    use super::{endpoint, parse_uri, pause_text, units, Pause};
+    use reqwest::Method;
+    use std::time::{Duration, Instant};
+
+    /// 23/12/2026: com a cota esgotada o app seguia chamando e não dizia quando ela voltava.
+    #[test]
+    fn espera_do_429() {
+        let now = Instant::now();
+        let p = |secs, quota| Pause { until: now + Duration::from_secs(secs), quota };
+        assert!(pause_text(p(7200, true), now).unwrap().ends_with("volta em até 2 h"));
+        assert!(pause_text(p(600, true), now).unwrap().ends_with("volta em até 10 min"));
+        assert!(pause_text(p(5, false), now).unwrap().ends_with("em 5 s"));
+        assert_eq!(pause_text(p(5, true), now + Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn cota_conta_por_item() {
+        assert_eq!(units(&[("ids", "a,b,c".into())]), 3);
+        assert_eq!(units(&[("limit", "50".into())]), 1);
+    }
+
+    #[test]
+    fn espera_vale_para_o_endpoint_todo() {
+        let get = |p| endpoint(&Method::GET, p);
+        assert_eq!(get("/albums/1HPQtDNiXB8gSFWX0nG3wA/tracks"), get("/albums/37i9dQZF1DXcBWIGoYBM5M/tracks"));
+        assert_ne!(get("/me/tracks"), get("/me/player/recently-played"));
+        assert_ne!(get("/me/player"), endpoint(&Method::PUT, "/me/player"));
+    }
 
     #[test]
     fn links_e_uris() {

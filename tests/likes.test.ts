@@ -133,3 +133,52 @@ test("a lista de curtidas é lida uma vez só, página por página", async () =>
   await vi.advanceTimersByTimeAsync(120_000);
   expect(invoke.mock.calls.filter((c) => c[0] === "lib_liked").map((c) => c[1].offset)).toEqual([0, 50, 100]);
 });
+
+// 23/12/2026: cada abertura do app relia todas as curtidas, e a cota do Spotify acabou.
+const pagesRead = () => invoke.mock.calls.filter((c) => c[0] === "lib_liked").map((c) => c[1].offset);
+let library: Item[] = [];
+const serveLibrary = () =>
+  invoke.mockImplementation(async (cmd: string, a: { uris: string[]; offset: number }) =>
+    cmd === "lib_are_liked" ? a.uris.map(() => false)
+    : cmd === "lib_liked" ? { items: library.slice(a.offset, a.offset + 50), total: library.length, next: a.offset + 50 < library.length ? a.offset + 50 : null }
+    : undefined);
+/** Abre o app de novo: a memória zera, o que está guardado fica. */
+async function reopen() {
+  const saved = localStorage.getItem("liked-index");
+  forget();
+  if (saved) localStorage.setItem("liked-index", saved);
+  invoke.mockClear();
+  checkLikes([song(999)]);
+  await vi.advanceTimersByTimeAsync(120_000);
+}
+
+test("abrir o app de novo só lê a primeira página das curtidas", async () => {
+  library = Array.from({ length: 120 }, (_, i) => track(100 + i));
+  serveLibrary();
+  await reopen();
+  expect(pagesRead()).toEqual([0, 50, 100]);
+  library = [track(1), ...library];
+  await reopen();
+  expect(pagesRead()).toEqual([0]);
+  expect([likes.get(uri(1)), likes.get(uri(219))]).toEqual([true, true]);
+  // Curtir e descurtir aqui também não obriga a ler tudo.
+  await toggleLike(song(219));
+  await toggleLike(song(999));
+  library = [track(999), ...library.slice(0, -1)];
+  await reopen();
+  expect(pagesRead()).toEqual([0]);
+  expect(likes.get(uri(219))).toBe(undefined);
+  // Descurtida fora daqui, longe do topo: aí sim lê tudo.
+  library = library.filter((i) => i.uri !== uri(200));
+  await reopen();
+  expect(pagesRead()).toEqual([0, 50, 100]);
+  expect(likes.get(uri(200))).toBe(undefined);
+});
+
+test("abrir e fechar logo não lê a lista toda", async () => {
+  library = Array.from({ length: 120 }, (_, i) => track(100 + i));
+  serveLibrary();
+  checkLikes([song(1)]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(pagesRead()).toEqual([0]);
+});

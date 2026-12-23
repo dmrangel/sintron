@@ -131,18 +131,27 @@ impl Default for Preset {
 /// Parâmetros de dispositivo (validados no Spike B).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Devices {
+    /// Taxa de processamento: a do formato padrão da saída (ver Dsp::devices).
     pub samplerate: u32,
+    /// Taxa do cabo.
+    #[serde(default = "cable_rate")]
+    pub capture_samplerate: u32,
     pub chunksize: u32,
     pub target_level: u32,
     pub capture_device: String,
-    /// None = saída padrão do Windows (acompanha a troca de saída sozinho).
+    /// Saída escolhida pelo usuário; None = a padrão do Windows (ver output::pick).
     pub playback_device: Option<String>,
+}
+
+fn cable_rate() -> u32 {
+    48000
 }
 
 impl Default for Devices {
     fn default() -> Self {
         Self {
             samplerate: 48000,
+            capture_samplerate: cable_rate(),
             chunksize: 1024,
             target_level: 1024,
             capture_device: "CABLE Output (VB-Audio Virtual Cable)".into(),
@@ -238,7 +247,7 @@ pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
         "title": format!("Sintron - {}", preset.name),
         "devices": {
             "samplerate": devices.samplerate,
-            "capture_samplerate": devices.samplerate,
+            "capture_samplerate": devices.capture_samplerate,
             "chunksize": devices.chunksize,
             "queuelimit": 4,
             "enable_rate_adjust": true,

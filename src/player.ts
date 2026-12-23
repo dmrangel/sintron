@@ -2,6 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { reactive } from "vue";
+import { dspState } from "./dsp";
+import { notify } from "./library";
 
 export interface Track {
   uri: string;
@@ -42,6 +44,9 @@ export function startListening() {
   listen<string>("player-log", (e) => {
     player.logs = [...player.logs.slice(-99), { at: Date.now(), text: e.payload }];
   });
+  // Teclas de mídia, bandeja e atalhos globais agem no backend.
+  listen<string>("notice", (e) => notify(e.payload, true));
+  listen<number>("volume", (e) => (dspState.volume = e.payload));
 }
 
 export const api = {

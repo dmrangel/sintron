@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import { dsp, dspState } from "../dsp";
 import { back, checkLikes, go, lib, nav } from "../library";
 import { api, currentSong, fmtTime, player, positionAt, previous } from "../player";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
+import OutputMenu from "./OutputMenu.vue";
 
 const emit = defineEmits<{ error: [msg: string] }>();
 
@@ -13,7 +14,7 @@ const now = ref(Date.now());
 let timer = 0;
 onMounted(async () => {
   timer = window.setInterval(() => (now.value = Date.now()), 250);
-  volume.value = (await dsp.get()).volume;
+  await dsp.get();
   watchDsp();
 });
 onUnmounted(() => {
@@ -33,7 +34,7 @@ const onEq = computed(() => nav.stack[nav.stack.length - 1].name === "eq");
 const st = computed(() => player.state);
 const position = computed(() => positionAt(now.value));
 // Volume do app = volume principal do CamillaDSP (o SDK fica em 100%; o loudness acompanha este volume).
-const volume = ref(100);
+const volume = toRef(dspState, "volume");
 let volBusy = false;
 let volPending = false;
 async function sendVolume() {
@@ -151,7 +152,7 @@ function onSeekChange() {
       >
         <Icon name="lyrics" />
       </button>
-      <Icon name="volume" />
+      <OutputMenu />
       <input
         v-model.number="volume"
         type="range"
