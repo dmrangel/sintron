@@ -368,13 +368,26 @@ Verificado por script na interface do app, com a conta real:
 - [x] Tocar uma playlist a partir de uma faixa (3ª faixa, posição avançando).
 - [x] Aleatório e os três modos de repetir; atalhos Espaço, Ctrl+K e Alt+←.
 - [x] Curva do EQ: criar banda com duplo clique, arrastar e mudar o Q chegam ao CamillaDSP. Fórmulas do `biquad.rs` 4.1.3 conferidas em 9 pontos de referência.
-- [x] Temas escuro e claro. Valores de `variables.css` (substituiu o `variables.scss` em 15/12/2026).
+- [x] Tocar a partir das curtidas; tela de álbuns salvos.
+- [x] Temas escuro, OLED e claro. Valores de `variables.css` (substituiu o `variables.scss` em 15/12/2026).
 
 Ainda não testado:
-- [ ] Curtir/descurtir, adicionar à fila, tocar a partir de curtidas/busca, tela de álbuns salvos, tema OLED, botão lateral do mouse, teclado na curva do EQ.
+- [ ] Curtir/descurtir, adicionar à fila, tocar a partir da busca, botão lateral do mouse, teclado na curva do EQ.
 - [ ] Volta para a tela de entrada quando o login vence (6 meses).
 
-RAM (release, tocando): **477 MB privados** = `spotron.exe` 9 + WebView2 da UI 247 + Edge do player 216 + CamillaDSP 5. Subiu em relação à Fase 2 (395 MB), por causa da interface; meta de 250 MB não atingida.
+RAM (release, tocando): **378 MB privados** = `spotron.exe` 9 + WebView2 da UI 151 + Edge do player 213 + CamillaDSP 5. Antes do corte abaixo eram 477 MB. Meta de 250 MB não atingida.
+
+Corte na UI (`spikes/fase0/sdk/ui_ram_bench.py`, percorrendo as telas sem tocar):
+
+| WebView2 da UI | RAM (rodadas) | CPU |
+|---|---|---|
+| sem flags | 313 e 345 MB | 6,8 s |
+| **`--in-process-gpu` (em uso)** | 190, 197 e 178 MB | 6,1 e 7,3 s |
+| `--disable-gpu` | 161, 166 e 159 MB | 7,7 e 8,0 s |
+
+- A rolagem variou entre ~80 e ~160 qps nos dois últimos casos: a medida não separa um do outro. `--disable-gpu` pouparia mais ~30 MB; fica como opção.
+- `--in-process-gpu` não é uma opção suportada oficialmente. Uma falha do driver de vídeo derrubaria a janela, não a música (outro processo).
+- Miniaturas de 64 px nas listas (antes 300 px): menos download, sem ganho de RAM mensurável.
 
 Limites da Web API lidos na documentação em 23/12/2026 (nível "Personal", antigo modo de desenvolvimento):
 - Playlists de outras pessoas voltaram a abrir (dez/2026); as criadas pelo Spotify respondem 404. Sem recomendações, rádio nem artistas relacionados.

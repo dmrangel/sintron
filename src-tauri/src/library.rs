@@ -46,11 +46,16 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_owned()
 }
 
-/// Menor imagem com pelo menos 200 px (as listas mostram capas pequenas).
-fn image(v: &Value) -> Option<String> {
+/// Cards e cabeçalhos: 300 px. Linhas de faixa (40 px na tela): 64 px. Cada capa de 300 px ocupa
+/// ~350 KB decodificada; com centenas de linhas isso pesava dezenas de MB na interface.
+const COVER: u64 = 200;
+const THUMB: u64 = 60;
+
+/// Menor imagem com pelo menos `min` px de largura.
+fn image(v: &Value, min: u64) -> Option<String> {
     let imgs = v.as_array()?;
     imgs.iter()
-        .filter(|i| i["width"].as_u64().is_some_and(|w| w >= 200))
+        .filter(|i| i["width"].as_u64().is_some_and(|w| w >= min))
         .min_by_key(|i| i["width"].as_u64())
         .or_else(|| imgs.first())
         .and_then(|i| i["url"].as_str())
@@ -72,21 +77,21 @@ pub fn item(v: &Value) -> Option<Item> {
     let (subtitle, img, album) = match kind {
         "track" => {
             let al = &v["album"];
-            (names, image(&al["images"]), al["id"].as_str().map(|id| Ref { id: id.into(), name: text(&al["name"]) }))
+            (names, image(&al["images"], THUMB), al["id"].as_str().map(|id| Ref { id: id.into(), name: text(&al["name"]) }))
         }
-        "episode" => (text(&v["show"]["name"]), image(&v["images"]).or_else(|| image(&v["show"]["images"])), None),
+        "episode" => (text(&v["show"]["name"]), image(&v["images"], THUMB).or_else(|| image(&v["show"]["images"], THUMB)), None),
         "album" => {
             let year = v["release_date"].as_str().and_then(|d| d.get(..4)).unwrap_or("");
             let sub = if year.is_empty() { names } else { format!("{names} · {year}") };
-            (sub, image(&v["images"]), None)
+            (sub, image(&v["images"], COVER), None)
         }
         "playlist" => {
             let total = v["items"]["total"].as_u64().or_else(|| v["tracks"]["total"].as_u64());
             let owner = text(&v["owner"]["display_name"]);
-            (total.map_or(owner.clone(), |t| format!("{owner} · {t} faixas")), image(&v["images"]), None)
+            (total.map_or(owner.clone(), |t| format!("{owner} · {t} faixas")), image(&v["images"], COVER), None)
         }
-        "artist" => ("Artista".into(), image(&v["images"]), None),
-        _ => (String::new(), image(&v["images"]), None),
+        "artist" => ("Artista".into(), image(&v["images"], COVER), None),
+        _ => (String::new(), image(&v["images"], COVER), None),
     };
     Some(Item {
         kind: kind.into(),
@@ -205,8 +210,9 @@ pub async fn lib_album(app: AppHandle, id: String, offset: u64) -> Result<Detail
         page(&get(app, format!("/albums/{id}/tracks"), paging(50, offset)).await?, None)
     };
     // Faixas de álbum vêm sem capa nem álbum: completa com os do próprio álbum.
+    let thumb = image(&v["images"], THUMB);
     for t in &mut p.items {
-        t.image = info.image.clone();
+        t.image = thumb.clone();
         t.album = Some(Ref { id: info.id.clone(), name: info.name.clone() });
     }
     Ok(Detail { info, page: p })
@@ -326,7 +332,9 @@ mod tests {
     fn faixa() {
         let i = item(&track("t1")).unwrap();
         assert_eq!(i.subtitle, "BK, JXNV$");
-        assert_eq!(i.image.as_deref(), Some("m"), "menor capa com pelo menos 200 px");
+        assert_eq!(i.image.as_deref(), Some("p"), "linha de faixa usa a miniatura");
+        let album = json!({ "type": "album", "id": "al", "uri": "spotify:album:al", "name": "Disco", "images": track("t")["album"]["images"] });
+        assert_eq!(item(&album).unwrap().image.as_deref(), Some("m"), "card usa a de 300 px");
         assert_eq!(i.album.unwrap().id, "al");
         assert!(item(&Value::Null).is_none());
     }
