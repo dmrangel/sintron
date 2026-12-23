@@ -438,10 +438,12 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 
 **Visualizador e tema adaptativo (23/12/2026):**
 
-- Janelinha na parte inferior esquerda, com seta para expandir (Esc ou a seta diminui). Cenas próprias em canvas 2D: Fúria, Nebulosa morta, Megacidade, Sinal perdido e Vigilância. A inspiração veio de dois plug-ins do AIMP (AVS e Nebula), sem copiar nem executar nada deles.
+- Janelinha na parte inferior esquerda, com seta para expandir (Esc ou a seta diminui). Cenas: Reator, Buraco negro, Horizonte e Núcleo, pelas quatro imagens de referência do usuário (as cinco primeiras, em canvas 2D, foram descartadas). Usam as cores do tema do app ou, com o tema adaptativo, as da capa.
+- Desenho em WebGL2 (`light.ts`): em canvas 2D as cenas novas ficavam em 9 a 19 quadros/s em 1280×664. Sem aceleração de vídeo, a janelinha avisa.
+- O botão EQ e a troca de tela diminuem o visualizador expandido.
 - `vis.rs` escuta o cabo à parte do caminho do som e manda 30 quadros/s (60 expandido). Para com a janela na bandeja, minimizada, 3 s de silêncio ou a opção desligada.
 - Tema adaptativo (Configurações, desligado por padrão): cor da capa sobre o tema escolhido, com a mesma luminosidade de cada superfície para manter o contraste.
-- [x] Cálculo do espectro: 0,3 ms por quadro. Desenho em 1280×603: 1 a 4 ms por quadro (medido na prévia).
+- [x] Cálculo do espectro: 0,3 ms por quadro. Desenho em 1280×664 no Edge sem janela, vídeo Intel UHD: 77 a 115 quadros/s conforme a cena, 0,5 a 2 ms de JavaScript por quadro.
 - [x] Escuta junto com o caminho do som (`escuta_o_cabo` com `som_de_verdade`): tom de 100 Hz nas faixas certas, 0 falhas no som.
 - [ ] Com música de verdade no aplicativo, e RAM medida.
 

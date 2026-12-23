@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import { dsp, dspState } from "../dsp";
 import { back, checkLikes, go, lib, nav } from "../library";
 import { api, currentSong, fmtTime, player, positionAt, previous } from "../player";
+import { expanded } from "../visualizer";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
 import OutputMenu from "./OutputMenu.vue";
@@ -29,7 +30,13 @@ async function watchDsp() {
   dspTimer = window.setTimeout(watchDsp, dspState.running ? 5000 : 1000);
 }
 const dspActive = computed(() => dspState.enabled && dspState.running);
-const onEq = computed(() => nav.stack[nav.stack.length - 1].name === "eq");
+const onEq = computed(() => nav.stack[nav.stack.length - 1].name === "eq" && !expanded.value);
+/** Com o visualizador aberto, o equalizador pode já estar atrás dele: basta diminuir. */
+function toggleEq() {
+  if (onEq.value) return back();
+  expanded.value = false;
+  go({ name: "eq" });
+}
 
 const st = computed(() => player.state);
 const position = computed(() => positionAt(now.value));
@@ -139,7 +146,7 @@ function onSeekChange() {
         :title="dspActive ? 'Equalizador: DSP ativo' : dspState.enabled ? 'Equalizador: o DSP não está rodando' : 'Equalizador: DSP desligado'"
         aria-label="Equalizador"
         :aria-pressed="onEq"
-        @click="onEq ? back() : go({ name: 'eq' })"
+        @click="toggleEq"
       >
         <Icon name="eq" /> EQ
       </button>

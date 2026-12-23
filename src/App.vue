@@ -20,7 +20,7 @@ import QueuePage from "./pages/QueuePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
 import SettingsPage from "./pages/SettingsPage.vue";
 import { api, player, startListening, type Status } from "./player";
-import { shown } from "./visualizer";
+import { expanded, shown } from "./visualizer";
 
 const status = ref<Status | null>(null);
 const relogging = ref(false);
@@ -59,6 +59,7 @@ function onKey(e: KeyboardEvent) {
   const typing = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|number)$/.test(el.type));
   if (e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    expanded.value = false;
     go({ name: "search" });
   } else if (e.altKey && e.key === "ArrowLeft") {
     e.preventDefault();

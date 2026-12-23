@@ -5,12 +5,13 @@ const { invoke, listeners } = vi.hoisted(() => ({ invoke: vi.fn(), listeners: {}
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (n: string, f: (e: { payload: unknown }) => void) => ((listeners[n] = f), () => delete listeners[n]) }));
 
-import { adaptive, contrast, coverOf, luminance, palette, parse, startAdaptive, tint } from "../src/adaptive";
+import { adaptive, contrast, coverOf, luminance, palette, parse, sceneColors, startAdaptive, tint } from "../src/adaptive";
 import App from "../src/App.vue";
 import { nav } from "../src/library";
+import type { Pen } from "../src/light";
 import { player } from "../src/player";
 import { setTheme } from "../src/theme";
-import { Scene, shown, style, STYLES, type Frame } from "../src/visualizer";
+import { expanded, Scene, shown, style, STYLES } from "../src/visualizer";
 import { presetPlano } from "./preset";
 
 let w: VueWrapper | null = null;
@@ -48,8 +49,8 @@ test("a seta expande e o Esc diminui; o som só é escutado com o visualizador n
   await app.get("[aria-label='Expandir o visualizador']").trigger("click");
   expect(app.get("[aria-label=Visualizador]").classes()).toContain("fixed");
   expect(fps().at(-1)).toBe(60);
-  await app.findAll("button").find((b) => b.text() === "Megacidade")!.trigger("click");
-  expect(style.value).toBe("cidade");
+  await app.findAll("button").find((b) => b.text() === "Horizonte")!.trigger("click");
+  expect(style.value).toBe("horizonte");
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   await flushPromises();
   expect(app.get("[aria-label=Visualizador]").classes()).not.toContain("fixed");
@@ -68,33 +69,82 @@ test("ir para outra tela fecha o visualizador expandido", async () => {
   expect(app.get("[aria-label=Visualizador]").classes()).not.toContain("fixed");
 });
 
+// 23/12/2026: com o equalizador já aberto atrás, o botão EQ não fazia nada e o visualizador continuava por cima.
+test("o botão EQ diminui o visualizador e mostra o equalizador, esteja em que tela estiver", async () => {
+  const app = await open();
+  for (const stack of [[{ name: "eq" }], [{ name: "settings" }, { name: "eq" }], [{ name: "eq" }, { name: "settings" }]] as (typeof nav.stack)[]) {
+    nav.stack = stack;
+    await flushPromises();
+    await app.get("[aria-label='Expandir o visualizador']").trigger("click");
+    await app.get("footer [aria-label=Equalizador]").trigger("click");
+    await flushPromises();
+    expect(expanded.value).toBe(false);
+    expect(app.get("[aria-label=Visualizador]").classes()).not.toContain("fixed");
+    expect(app.text()).toContain("Equalizador paramétrico");
+  }
+});
+
+// O menu de saídas do player (z-20) abria atrás do visualizador.
+test("os menus do player ficam na frente do visualizador", async () => {
+  const app = await open();
+  await app.get("[aria-label='Expandir o visualizador']").trigger("click");
+  const z = Number(app.get("[aria-label=Visualizador]").classes().find((c) => c.startsWith("z-"))!.slice(2));
+  expect(z).toBeGreaterThan(10);
+  expect(z).toBeLessThan(20);
+});
+
 test("todas as cenas desenham no silêncio, na música e em tamanho mínimo, sem número inválido", () => {
   const bad: string[] = [];
-  let calls = 0;
   for (const { id } of STYLES) {
-    for (const [width, height] of [[184, 100], [1280, 700], [3, 2]]) {
-      const ctx: unknown = new Proxy({ canvas: { width, height } } as Record<string, unknown>, {
-        get: (t, k) => {
-          if (k in t) return t[k as string];
-          return (...a: unknown[]) => {
-            calls++;
-            if (a.some((v) => typeof v === "number" && !Number.isFinite(v))) bad.push(`${id} ${String(k)} ${a}`);
-            if (k === "arc" && (a[2] as number) < 0) bad.push(`${id} raio negativo`);
-            return { addColorStop() {} };
-          };
-        },
-      });
+    for (const [w, h] of [[184, 100], [1280, 700], [3, 2]]) {
+      let calls = 0;
+      const pen = new Proxy({ w, h } as Record<string, unknown>, {
+        get: (t, k) =>
+          k in t
+            ? t[k as string]
+            : (...a: unknown[]) => {
+                calls++;
+                if (a.flat().some((v) => v === undefined || (typeof v === "number" && !Number.isFinite(v)))) bad.push(`${id} ${String(k)} ${a}`);
+              },
+      }) as unknown as Pen;
       const s = new Scene();
       for (let n = 0; n < 60; n++) {
         const level = n < 10 ? 0 : n % 15 < 4 ? 255 : 60;
-        const f: Frame = { bands: Array(48).fill(level), wave: Array.from({ length: 128 }, (_, i) => Math.round(Math.sin(i) * level * 0.49)) };
-        s.feed(f, n === 0 ? 1e6 : 1 / 30);
-        s.draw(ctx as CanvasRenderingContext2D, id, { bg: "#000", a: "#f00", b: "#fff" });
+        s.feed({ bands: Array(48).fill(level), wave: Array.from({ length: 128 }, (_, i) => Math.round(Math.sin(i) * level * 0.49)) });
+        s.step(n === 0 ? 1e6 : 1 / 30);
+        s.draw(pen, id, [1, 0, 0], [1, 1, 1]);
       }
+      expect(calls).toBeGreaterThan(1000);
+      // O que se acumula (anéis, poeira) tem limite.
+      expect(calls / 60).toBeLessThan(14000);
     }
   }
   expect(bad).toEqual([]);
-  expect(calls).toBeGreaterThan(1000);
+});
+
+test("música baixa enche a tela como música alta, e o silêncio apaga", () => {
+  const level = (v: number) => {
+    const s = new Scene();
+    for (let n = 0; n < 900; n++) {
+      s.feed({ bands: Array(48).fill(v), wave: Array(128).fill(0) });
+      s.step(1 / 30);
+    }
+    return s.bass;
+  };
+  expect(level(110)).toBeGreaterThan(0.8);
+  expect(level(240)).toBeGreaterThan(0.8);
+  expect(level(0)).toBeLessThan(0.001);
+});
+
+// 23/12/2026: "mantém o tema do app no visualizer também".
+test("o visualizador usa as cores do tema do app; as da capa, com o tema adaptativo", () => {
+  const dark: Record<string, string> = { "--surface-1": "#16181c", "--color-brand": "#1bd96a", "--color-text-primary": "#ffffff" };
+  const from = (t: Record<string, string>) => sceneColors((n) => t[n] ?? "");
+  expect(from(dark)).toMatchObject({ a: "#1bd96a", bg: "#0a0b0d" });
+  expect(from({ ...dark, "--cover-a": "#e0457b", "--cover-b": "#f2a65a" })).toMatchObject({ a: "#e0457b", b: "#f2a65a" });
+  // No tema claro o fundo é o tom escuro do próprio tema.
+  expect(from({ "--surface-1": "#ebebeb", "--color-brand": "#00af5c", "--color-text-primary": "#1a202c" })).toMatchObject({ a: "#00af5c", bg: "#0c0e14" });
+  for (const v of Object.values(from(dark))) expect(v).toMatch(/^#[0-9a-f]{6}$/);
 });
 
 test("a cor vem da parte viva da capa; preto e branco não vira cor", () => {

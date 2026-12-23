@@ -58,14 +58,14 @@ export function coverOf(px: ArrayLike<number>): Cover {
     bin.y += Math.sin((hue * Math.PI) / 180) * d;
     bin.s += (d / (1 - Math.abs(max + min - 1) || 1)) * d;
   }
-  const hueOf = (b: (typeof bins)[0]) => ((Math.atan2(b.y, b.x) * 180) / Math.PI + 360) % 360;
+  const hueIn = (b: (typeof bins)[0]) => ((Math.atan2(b.y, b.x) * 180) / Math.PI + 360) % 360;
   const sorted = bins.filter((b) => b.w > 0).sort((a, b) => b.w - a.w);
   if (!n || bins.reduce((t, b) => t + b.w, 0) / n < 0.03) return { hue: 0, sat: 0, hue2: 0 };
   const [best] = sorted;
-  const hue = hueOf(best);
-  const away = (b: (typeof bins)[0]) => Math.abs(((hueOf(b) - hue + 540) % 360) - 180);
+  const hue = hueIn(best);
+  const away = (b: (typeof bins)[0]) => Math.abs(((hueIn(b) - hue + 540) % 360) - 180);
   const second = sorted.find((b) => away(b) > 40 && b.w > best.w * 0.12);
-  return { hue, sat: Math.min(1, best.s / best.w), hue2: second ? hueOf(second) : (hue + 35) % 360 };
+  return { hue, sat: Math.min(1, best.s / best.w), hue2: second ? hueIn(second) : (hue + 35) % 360 };
 }
 
 /** A mesma luminosidade de `base` com a cor da capa. */
@@ -103,6 +103,20 @@ export function palette(c: Cover, surfaces: string[]): Record<string, string> {
   out["--cover-a"] = toHex(hsl(c.hue, sat, 0.56));
   out["--cover-b"] = toHex(hsl(c.hue2, sat, 0.72));
   return out;
+}
+
+const hueOf = ([r, g, b]: Rgb) => {
+  const [max, d] = [Math.max(r, g, b), Math.max(r, g, b) - Math.min(r, g, b)];
+  if (!d) return 0;
+  return 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+};
+
+/** Cores do visualizador a partir do tema em uso. `get` lê um token. O fundo é o do tema, mais escuro: a luz das cenas se soma a ele. */
+export function sceneColors(get: (token: string) => string) {
+  const a = toHex(parse(get("--cover-a") || get("--color-brand")));
+  const bg = luminance(parse(get("--surface-1"))) < 0.2 ? get("--surface-1") : get("--cover-bg") || get("--color-text-primary");
+  // Segunda cor: a da capa ou uma vizinha do destaque, mais clara.
+  return { a, bg: toHex(parse(bg).map((v) => v * 0.45) as Rgb), b: get("--cover-b") || toHex(hsl((hueOf(parse(a)) + 40) % 360, 0.85, 0.62)) };
 }
 
 const NAMES = [1, 2, 3, 4, 5].map((n) => `--surface-${n}`);
