@@ -442,6 +442,7 @@ Efeitos em `src-tauri/src/dsp/fx/`, antes do CamillaDSP, na ordem: tom → auto-
 - `vis.rs` escuta o cabo à parte do caminho do som e manda 30 quadros/s (60 expandido). Para com a janela na bandeja, minimizada, 3 s de silêncio ou a opção desligada.
 - Tema adaptativo (Configurações, desligado por padrão): cor da capa sobre o tema escolhido, com a mesma luminosidade de cada superfície para manter o contraste.
 - [x] Cálculo do espectro: 0,3 ms por quadro. Desenho em 1280×603: 1 a 4 ms por quadro (medido na prévia).
+- [x] Escuta junto com o caminho do som (`escuta_o_cabo` com `som_de_verdade`): tom de 100 Hz nas faixas certas, 0 falhas no som.
 - [ ] Com música de verdade no aplicativo, e RAM medida.
 
 ## Riscos conhecidos
