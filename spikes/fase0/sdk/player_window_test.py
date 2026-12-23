@@ -2,9 +2,10 @@
 
     ..\\.venv\\Scripts\\python.exe player_window_test.py           (Edge direto)
     ..\\.venv\\Scripts\\python.exe player_window_test.py --troca   (imita o Edge que abre outro processo e sai)
+    ..\\.venv\\Scripts\\python.exe player_window_test.py --midia   (toca música por ~10 s: teclas de mídia do Windows)
 
 Abre o sintron.exe de release com um perfil de player novo (LOCALAPPDATA temporário) e o login real.
-Não toca música. Feche o Sintron antes de rodar.
+Só o --midia toca música. Feche o Sintron antes de rodar.
 """
 import ctypes
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -41,6 +43,49 @@ def windows(pid):
 
     u.EnumWindows(cb, 0)
     return out
+
+
+def media(action="listar", app=""):
+    out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(Path(__file__).with_name("midia.ps1")), action, app],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    return [json.loads(x) for x in out.splitlines() if x.startswith("{")]
+
+
+def until(cond, limit):
+    """Espera a condição valer e devolve o resultado dela (ou o último, se não valer)."""
+    end = time.time() + limit
+    while not (r := cond()) and time.time() < end:
+        time.sleep(0.2)
+    return r
+
+
+def spotify(method, path, body=None):
+    token = json.load(open(os.path.expandvars(r"%APPDATA%\Sintron\tokens.json")))["access_token"]
+    req = urllib.request.Request("https://api.spotify.com/v1" + path, method=method, data=json.dumps(body).encode() if body else None,
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    raw = urllib.request.urlopen(req, timeout=15).read()
+    return json.loads(raw) if raw.strip().startswith(b"{") else None
+
+
+def media_keys(check, log):
+    """Toca duas curtidas no player e usa os controles de mídia do Windows, como as teclas do teclado."""
+    device = log.read_text(encoding="utf-8").split("ready: ")[-1].split()[0]
+    tracks = [i["track"] for i in spotify("GET", "/me/tracks?limit=2")["items"]]
+    spotify("PUT", f"/me/player/play?device_id={device}", {"uris": [t["uri"] for t in tracks]})
+    mine = lambda: next((s for s in media() if "sintron" in s["app"].lower()), {})
+    is_now = lambda **k: lambda: (lambda s: s if all(s.get(a) == b for a, b in k.items()) else None)(mine())
+    s = until(is_now(estado="Playing", titulo=tracks[0]["name"]), 12) or mine()
+    check("Windows mostra a música tocando no Sintron", s.get("titulo") == tracks[0]["name"] and s.get("estado") == "Playing", s.get("app", "sem sessão"))
+    check("com artista, capa e duração", bool(s.get("artista") and s.get("capa") and s.get("fim")))
+    check("o Edge do player não aparece como dono da mídia", not any("127.0.0.1" in x["app"] for x in media()))
+    media("pausar", "sintron")
+    check("pausar pelo Windows", bool(until(is_now(estado="Paused"), 6)))
+    media("tocar", "sintron")
+    check("tocar pelo Windows", bool(until(is_now(estado="Playing"), 6)))
+    media("proxima", "sintron")
+    check("próxima pelo Windows", bool(until(is_now(titulo=tracks[1]["name"]), 6)))
+    media("pausar", "sintron")
+    until(is_now(estado="Paused"), 6)
 
 
 def launcher(folder):
@@ -120,12 +165,28 @@ def main():
         new = edge()
         check("é outro processo, escondido", bool(new) and new != pid and not any(on for _, _, on, _ in windows(new)))
         check("o app continuou aberto", app.poll() is None)
+        # Bandeja. O EXE aberto de novo só avisa o primeiro e sai.
+        ui = lambda: [h for h, t, *_ in windows(app.pid) if t == "Sintron"]
+        cfg = Path(os.path.expandvars(r"%APPDATA%\Sintron\config.json"))
+        if json.loads(cfg.read_text(encoding="utf-8")).get("quit_on_close"):
+            sys.exit("Ligue 'Continuar tocando ao fechar a janela' nas Configurações para este teste.")
+        check("janela aberta", len(ui()) == 1)
+        if ui():
+            u.PostMessageW(ui()[0], 0x10, 0, 0)
+        check("fechar a janela esconde e não encerra", until(lambda: not ui(), 3) and app.poll() is None and bool(edge()))
+        subprocess.run([EXE, "--bandeja"], env=env, timeout=10)
+        check("abrir com --bandeja não mostra a janela", not ui())
+        subprocess.run([EXE], env=env, timeout=10)
+        check("abrir de novo mostra a mesma janela", bool(until(lambda: len(ui()) == 1, 3)) and app.poll() is None)
+        if "--midia" in sys.argv:
+            media_keys(check, log)
     finally:
-        ps(f"[void](Get-Process -Id {app.pid}).CloseMainWindow()")
+        subprocess.run([EXE, "--sair"], env=env, timeout=10)
         try:
             app.wait(8)
         except subprocess.TimeoutExpired:
             app.kill()
+            check("--sair encerra o app", False)
         time.sleep(2.5)
         check("fechar o app não reabre o player", not edge())
     print(log.read_text(encoding="utf-8"))

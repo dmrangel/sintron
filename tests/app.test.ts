@@ -160,3 +160,11 @@ test("botão do EQ fica verde só com o DSP ligado e rodando", async () => {
   [dspOn, dspRunning] = [false, true];
   expect(await green()).toBe(false);
 });
+
+test("volume mudado por atalho global aparece na barra; erro vira aviso", async () => {
+  listeners.volume({ payload: 45 });
+  listeners.notice({ payload: "o player ainda está conectando" });
+  await flushPromises();
+  expect(w.get("footer").text()).toContain("45");
+  expect(w.text()).toContain("o player ainda está conectando");
+});

@@ -6,6 +6,7 @@ import Icon from "./components/Icon.vue";
 import PlayerBar from "./components/PlayerBar.vue";
 import ProfileMenu from "./components/ProfileMenu.vue";
 import SetupCard from "./components/SetupCard.vue";
+import { recording } from "./desktop";
 import { attempt, back, forget, go, loadProfile, nav, notify, profile, routeKey, toast, type Route } from "./library";
 import ArtistPage from "./pages/ArtistPage.vue";
 import ArtistSongsPage from "./pages/ArtistSongsPage.vue";
@@ -34,6 +35,7 @@ async function refresh() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (recording.value) return;
   // Espaço é sempre tocar/pausar, mesmo com um botão em foco (o Enter continua acionando o botão).
   // A exceção é campo de texto. Só checkbox não aceita Enter, então ele também aceita (abaixo).
   const el = e.target as HTMLInputElement;

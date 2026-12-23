@@ -114,12 +114,13 @@ export interface DspStatus {
 }
 
 /** Comum à barra do player e à tela do equalizador. */
-export const dspState = reactive({ enabled: true, running: false });
+export const dspState = reactive({ enabled: true, running: false, volume: 100 });
 
 export const dsp = {
   get: async () => {
     const s = await invoke<DspSettings>("dsp_get");
     dspState.enabled = s.enabled;
+    dspState.volume = s.volume;
     return s;
   },
   setPreset: (preset: Preset) => invoke<void>("dsp_set_preset", { preset }),

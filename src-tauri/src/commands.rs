@@ -64,6 +64,7 @@ pub fn logout(app: AppHandle) {
     let state = app.state::<AppState>();
     state.spotify.logout();
     *state.device_id.lock().unwrap() = None;
+    crate::desktop::on_state(&app, &Value::Null);
 }
 
 /// Chama a Web API no dispositivo do player e transforma erros HTTP em mensagens.
