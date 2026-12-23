@@ -32,6 +32,12 @@ impl Managed {
         })
     }
 
+    /// Encerra e espera sair (a porta e os aparelhos de som ficam livres).
+    pub fn stop(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
     /// O processo que abrimos continua vivo? Para o Edge use `pids`: ele pode passar o trabalho para outro.
     pub fn running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))

@@ -46,6 +46,9 @@ pub struct Config {
     pub quit_on_close: bool,
     #[serde(default)]
     pub shortcuts: Shortcuts,
+    /// Sem Premium: o aplicativo do Spotify toca e o Sintron só equaliza (appmode.rs).
+    #[serde(default)]
+    pub app_mode: bool,
 }
 
 /// Atalhos globais por ação (ver desktop::action_of), no formato "Ctrl+Alt+KeyS". Vazio = sem atalho.

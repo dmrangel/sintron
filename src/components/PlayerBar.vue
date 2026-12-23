@@ -97,7 +97,7 @@ function onSeekChange() {
     <!-- Controles e progresso -->
     <div class="flex flex-1 flex-col items-center gap-1">
       <div class="flex items-center gap-4">
-        <button :class="st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
+        <button v-if="!st?.external" :class="st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
           <Icon name="shuffle" />
         </button>
         <button class="hover:text-app-text-strong" title="Anterior" aria-label="Anterior" @click="run(previous)"><Icon name="prev" /></button>
@@ -110,7 +110,7 @@ function onSeekChange() {
           <Icon :name="st?.paused === false ? 'pause' : 'play'" />
         </button>
         <button class="hover:text-app-text-strong" title="Próxima" aria-label="Próxima" @click="run(api.next)"><Icon name="next" /></button>
-        <button class="relative" :class="st?.repeat ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" :title="['Repetir', 'Repetindo a lista', 'Repetindo a faixa'][st?.repeat ?? 0]" aria-label="Repetir" @click="run(nextRepeat)">
+        <button v-if="!st?.external" class="relative" :class="st?.repeat ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" :title="['Repetir', 'Repetindo a lista', 'Repetindo a faixa'][st?.repeat ?? 0]" aria-label="Repetir" @click="run(nextRepeat)">
           <Icon name="repeat" /><span v-if="st?.repeat === 2" class="absolute -top-1 -right-1.5 text-[10px] font-bold">1</span>
         </button>
       </div>

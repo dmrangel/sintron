@@ -1,6 +1,7 @@
 //! Comandos Tauri expostos à UI. A reprodução é controlada pela Web API, sempre apontando para o
 //! dispositivo do player (device_id informado pela página do SDK).
 
+use crate::appmode::{self, Order};
 use crate::{config, player, spotify, AppState};
 use reqwest::Method;
 use serde::Serialize;
@@ -20,6 +21,7 @@ pub struct Status {
     /// Falta permissão nova: pedir para entrar de novo.
     needs_relogin: bool,
     redirect_uri: &'static str,
+    app_mode: bool,
 }
 
 #[tauri::command]
@@ -30,6 +32,7 @@ pub fn app_status(state: State<'_, AppState>) -> Status {
         device_ready: state.device_id.lock().unwrap().is_some(),
         needs_relogin: state.spotify.missing_scopes(),
         redirect_uri: spotify::REDIRECT_URI,
+        app_mode: state.config.lock().unwrap().app_mode,
     }
 }
 
@@ -42,6 +45,21 @@ pub fn set_client_id(state: State<'_, AppState>, client_id: String) -> Result<()
     let mut cfg = state.config.lock().unwrap();
     cfg.client_id = Some(id);
     config::save_config(&cfg)
+}
+
+/// Liga ou desliga o modo sem Premium. Só na tela de entrada, com a conta desconectada: o player nunca está aberto.
+#[tauri::command]
+pub fn set_app_mode(app: AppHandle, on: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.app_mode = on;
+        config::save_config(&cfg)?;
+    }
+    if !on {
+        crate::desktop::on_state(&app, &Value::Null);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -67,6 +85,21 @@ pub fn logout(app: AppHandle) {
     crate::desktop::on_state(&app, &Value::Null);
 }
 
+/// O comando vai para o aplicativo do Spotify no modo sem Premium; senão, para o player pela Web API.
+async fn control(app: AppHandle, order: Order) -> Result<(), String> {
+    if appmode::on(&app) {
+        return blocking(move || appmode::send(order)).await;
+    }
+    let (method, path, query) = match order {
+        Order::Play => (Method::PUT, "/me/player/play", vec![]),
+        Order::Pause => (Method::PUT, "/me/player/pause", vec![]),
+        Order::Next => (Method::POST, "/me/player/next", vec![]),
+        Order::Previous => (Method::POST, "/me/player/previous", vec![]),
+        Order::Seek(ms) => (Method::PUT, "/me/player/seek", vec![("position_ms", ms.to_string())]),
+    };
+    player_call(app, method, path, query, None).await
+}
+
 /// Chama a Web API no dispositivo do player e transforma erros HTTP em mensagens.
 async fn player_call(app: AppHandle, method: Method, path: &'static str, mut query: Vec<(&'static str, String)>, body: Option<Value>) -> Result<(), String> {
     blocking(move || {
@@ -87,6 +120,9 @@ async fn player_call(app: AppHandle, method: Method, path: &'static str, mut que
 #[tauri::command]
 pub async fn play_uri(app: AppHandle, input: String) -> Result<String, String> {
     let uri = spotify::parse_uri(&input).ok_or("não reconheci o link/URI do Spotify")?;
+    if appmode::on(&app) {
+        return tauri_plugin_opener::open_url(&uri, None::<&str>).map(|_| uri).map_err(|e| format!("não abri o aplicativo do Spotify: {e}"));
+    }
     let body = if uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:") {
         json!({ "uris": [uri] })
     } else {
@@ -117,27 +153,27 @@ pub async fn transfer_here(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn pause(app: AppHandle) -> Result<(), String> {
-    player_call(app, Method::PUT, "/me/player/pause", vec![], None).await
+    control(app, Order::Pause).await
 }
 
 #[tauri::command]
 pub async fn resume(app: AppHandle) -> Result<(), String> {
-    player_call(app, Method::PUT, "/me/player/play", vec![], None).await
+    control(app, Order::Play).await
 }
 
 #[tauri::command]
 pub async fn next(app: AppHandle) -> Result<(), String> {
-    player_call(app, Method::POST, "/me/player/next", vec![], None).await
+    control(app, Order::Next).await
 }
 
 #[tauri::command]
 pub async fn prev(app: AppHandle) -> Result<(), String> {
-    player_call(app, Method::POST, "/me/player/previous", vec![], None).await
+    control(app, Order::Previous).await
 }
 
 #[tauri::command]
 pub async fn seek(app: AppHandle, position_ms: u64) -> Result<(), String> {
-    player_call(app, Method::PUT, "/me/player/seek", vec![("position_ms", position_ms.to_string())], None).await
+    control(app, Order::Seek(position_ms)).await
 }
 
 #[tauri::command]

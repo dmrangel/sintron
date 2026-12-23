@@ -9,7 +9,7 @@ const props = defineProps<{ preset: Preset; dimmed: boolean }>();
 const emit = defineEmits<{ apply: [] }>();
 const selected = defineModel<number>("selected", { required: true });
 
-const H = 260;
+const H = 240;
 const RANGE = 18; // ±dB visíveis
 const [FMIN, FMAX] = [20, 20000];
 const svg = ref<SVGSVGElement>();

@@ -58,6 +58,15 @@ mod win {
         }
     }
 
+    /// Aparelho pelo nome (entrada ou saída).
+    pub fn find(flow: EDataFlow, wanted: &str) -> windows::core::Result<IMMDevice> {
+        let all = unsafe { enumerator()?.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)? };
+        (0..unsafe { all.GetCount()? })
+            .filter_map(|i| unsafe { all.Item(i) }.ok())
+            .find(|d| name(d).is_ok_and(|n| n == wanted))
+            .ok_or_else(|| windows::core::Error::new(AUDCLNT_E_DEVICE_INVALIDATED, format!("não encontrei \"{wanted}\"")))
+    }
+
     fn active() -> windows::core::Result<(Vec<IMMDevice>, IMMDeviceEnumerator)> {
         unsafe {
             let e = enumerator()?;
@@ -87,7 +96,7 @@ mod win {
     }
 }
 #[cfg(windows)]
-pub use win::{list, rate};
+pub use win::{find, list, rate};
 
 #[cfg(test)]
 mod tests {

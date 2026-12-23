@@ -7,6 +7,7 @@
 //! - Supervisor: se o processo cair (ex.: dispositivo removido), reinicia com espera crescente.
 
 pub mod extras;
+pub mod fx;
 pub mod output;
 pub mod preset;
 pub mod spatial;
@@ -17,9 +18,9 @@ use preset::{Devices, Preset};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -51,8 +52,11 @@ pub struct Dsp {
     /// Saída em uso e a taxa dela.
     output: Mutex<Option<(String, u32)>>,
     proc: Mutex<Option<Managed>>,
+    /// Efeitos em uso, lidos pela thread do som, e se ela já entrou no caminho (fx::stage).
+    effects: fx::stage::Shared,
+    staged: AtomicBool,
     shutting_down: AtomicBool,
-    pub last_error: Mutex<Option<String>>,
+    pub last_error: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,12 +101,14 @@ impl Dsp {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        Self { settings: Mutex::new(settings), output: Mutex::new(None), proc: Mutex::new(None), shutting_down: AtomicBool::new(false), last_error: Mutex::new(None) }
+        Self { settings: Mutex::new(settings), output: Mutex::new(None), proc: Mutex::new(None), effects: Default::default(), staged: AtomicBool::new(false), shutting_down: AtomicBool::new(false), last_error: Default::default() }
     }
 
     fn camilla_config(&self) -> Value {
         let s = self.settings.lock().unwrap();
-        preset::to_camilla(&s.preset, &on_output(&s.devices, self.output.lock().unwrap().as_ref()), s.enabled)
+        let mut devices = on_output(&s.devices, self.output.lock().unwrap().as_ref());
+        devices.piped = self.staged.load(Ordering::SeqCst);
+        preset::to_camilla(&s.preset, &devices, s.enabled)
     }
 
     pub fn current_output(&self) -> Option<String> {
@@ -140,13 +146,43 @@ impl Dsp {
         std::fs::write(config_path(), serde_json::to_string_pretty(&self.camilla_config()).unwrap()).map_err(|e| e.to_string())
     }
 
-    fn spawn(&self) -> Result<(), String> {
+    /// Passa os efeitos para a thread do som. Devolve true se ela precisa entrar no caminho agora.
+    fn sync_effects(&self) -> bool {
+        let fx = {
+            let s = self.settings.lock().unwrap();
+            if s.enabled { s.preset.effects.clone() } else { Default::default() }
+        };
+        let active = fx.active();
+        *self.effects.lock().unwrap() = fx;
+        active && !self.staged.swap(true, Ordering::SeqCst)
+    }
+
+    /// Inicia o CamillaDSP. `restart`: troca o que está aberto; senão, só se não houver um vivo.
+    fn spawn(&self, restart: bool) -> Result<(), String> {
+        let mut proc = self.proc.lock().unwrap();
+        if !restart && proc.as_mut().is_some_and(|p| p.running()) {
+            return Ok(());
+        }
+        if let Some(p) = proc.take() {
+            p.stop();
+        }
+        self.sync_effects();
+        let staged = self.staged.load(Ordering::SeqCst);
         self.write_config_file()?;
         let mut cmd = Command::new(binary()?);
         let gain = extras::percent_to_db(self.settings.lock().unwrap().volume);
         cmd.arg("-p").arg(WS_PORT.to_string()).arg("-o").arg(log_path()).arg(format!("--gain={gain}")).arg(config_path());
+        if staged {
+            cmd.stdin(Stdio::piped());
+        }
         procjob::hide_console(&mut cmd);
-        *self.proc.lock().unwrap() = Some(Managed::spawn(&mut cmd).map_err(|e| format!("não iniciei o CamillaDSP: {e}"))?);
+        let mut p = Managed::spawn(&mut cmd).map_err(|e| format!("não iniciei o CamillaDSP: {e}"))?;
+        if let Some(input) = p.child.stdin.take() {
+            let d = self.settings.lock().unwrap().devices.clone();
+            let error = self.last_error.clone();
+            fx::stage::run(input, self.effects.clone(), d.capture_device, d.capture_samplerate, move |e| *error.lock().unwrap() = Some(e));
+        }
+        *proc = Some(p);
         Ok(())
     }
 
@@ -175,6 +211,10 @@ impl Dsp {
     /// o arquivo de config já atualizado vale na próxima inicialização.
     pub fn apply(&self) -> Result<(), String> {
         self.save_settings()?;
+        if self.sync_effects() {
+            // A entrada do som muda: um processo novo começa com o caminho limpo.
+            return self.spawn(true);
+        }
         self.write_config_file()?;
         let cfg = self.camilla_config().to_string();
         let mut last = String::new();
@@ -277,7 +317,7 @@ pub fn start(app: AppHandle) {
                     }
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
-                match dsp.spawn() {
+                match dsp.spawn(false) {
                     Ok(()) => {
                         started_at = Instant::now();
                         let _ = app.emit("dsp-log", "CamillaDSP iniciado");
@@ -302,7 +342,7 @@ pub fn start(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{on_output, preset, DspSettings};
+    use super::*;
 
     /// A saída nova pode ter outra taxa (Bluetooth costuma ser 44100), e o WASAPI só aceita a dela.
     #[test]
@@ -317,5 +357,55 @@ mod tests {
     #[test]
     fn dsp_ligado_por_padrao() {
         assert!(DspSettings::default().enabled);
+    }
+
+    /// O primeiro efeito põe a thread do som no caminho; dali em diante, ligar e desligar não reinicia nada.
+    /// Abre o CamillaDSP de verdade (mudo): com o Sintron fechado, cargo test efeito_ao_vivo -- --ignored
+    #[test]
+    #[ignore]
+    fn efeito_ao_vivo() {
+        let dir = std::env::temp_dir().join(format!("sintron_vivo_{}", std::process::id()));
+        std::env::set_var("APPDATA", dir.join("r"));
+        std::env::set_var("LOCALAPPDATA", dir.join("l"));
+        std::env::set_var("SINTRON_CAMILLADSP", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/camilladsp-x86_64-pc-windows-msvc.exe"));
+        let dsp = Dsp::new();
+        dsp.settings.lock().unwrap().volume = 0.0;
+        dsp.refresh_output(true);
+        dsp.spawn(false).unwrap();
+        let pid = || dsp.proc.lock().unwrap().as_ref().unwrap().child.id();
+        let source = || {
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(200));
+                if let Ok(r) = dsp.ws(&[json!("GetConfigJson"), json!("GetState")]) {
+                    if r[1]["GetState"]["value"] != "Inactive" && r[1]["GetState"]["value"] != "Starting" {
+                        let c: Value = serde_json::from_str(r[0]["GetConfigJson"]["value"].as_str().unwrap()).unwrap();
+                        return c["devices"]["capture"]["type"].as_str().unwrap().to_owned();
+                    }
+                }
+            }
+            panic!("o CamillaDSP não começou: {:?}", dsp.last_error.lock().unwrap());
+        };
+        assert_eq!(source(), "Wasapi");
+        let first = pid();
+        dsp.settings.lock().unwrap().preset.effects.reverb = 30.0;
+        dsp.apply().unwrap();
+        assert_eq!(source(), "Stdin");
+        let second = pid();
+        assert_ne!(first, second);
+        for reverb in [0.0, 50.0] {
+            dsp.settings.lock().unwrap().preset.effects.reverb = reverb;
+            dsp.apply().unwrap();
+            assert_eq!(dsp.effects.lock().unwrap().reverb, reverb);
+        }
+        // Se cair, o supervisor reabre já com a entrada nova.
+        dsp.proc.lock().unwrap().as_mut().unwrap().child.kill().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        dsp.spawn(false).unwrap();
+        assert_eq!(source(), "Stdin");
+        assert_ne!(pid(), second);
+        assert_eq!(*dsp.last_error.lock().unwrap(), None);
+        dsp.shutdown();
+        std::thread::sleep(Duration::from_millis(500));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,10 +1,17 @@
+<script lang="ts">
+// Fora do componente: ao voltar para o equalizador, a seção aberta é a mesma.
+const tab = ref<"eq" | "fix" | "space" | "tone" | "master" | "output">("eq");
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { dsp, dspState, FILTER_LABELS, hasGain, type Band, type DspStatus, type FilterType, type Preset } from "../dsp";
+import { dsp, dspState, EQ_CURVES, eqCurve, FILTER_LABELS, hasGain, type Band, type DspStatus, type EqTarget, type FilterType, type Preset } from "../dsp";
 import { player } from "../player";
 import EqCurve from "./EqCurve.vue";
+import MasterEffects from "./MasterEffects.vue";
 import OtherEffects from "./OtherEffects.vue";
 import SpatialEffects from "./SpatialEffects.vue";
+import ToneEffects from "./ToneEffects.vue";
 
 const enabled = computed(() => dspState.enabled);
 const preset = ref<Preset | null>(null);
@@ -128,6 +135,55 @@ async function savePreset() {
     error.value = String(e);
   }
 }
+/** Seções do menu, com o que conta como "ligado" em cada uma (ponto verde). */
+const TABS: { id: typeof tab.value; label: string; on: (p: Preset) => boolean }[] = [
+  { id: "eq", label: "Equalizador", on: (p) => p.preamp_db !== 0 || p.filters.some((b) => b.enabled) },
+  { id: "fix", label: "Correção do fone", on: (p) => !!p.correction?.enabled },
+  { id: "space", label: "Espaço", on: (p) => p.effects.space !== "off" || p.crossfeed.enabled || p.ambiophonics.enabled },
+  {
+    id: "tone",
+    label: "Timbre",
+    on: ({ effects: e }) => e.bass_db !== 0 || e.treble_db !== 0 || e.clarity > 0 || e.width !== 100 || e.reverb > 0 || e.exciter || e.pultec,
+  },
+  {
+    id: "master",
+    label: "Masterização",
+    on: ({ effects: e }) => e.saturation !== "off" || e.dac !== "linear" || e.semitones !== 0 || e.a432 || e.air || e.dynamics || e.auto_gain,
+  },
+  {
+    id: "output",
+    label: "Canais e caixas",
+    on: ({ channels: c, ...p }) =>
+      p.loudness.enabled || p.protection.enabled || c.balance !== 0 || c.mono || c.swap || c.invert_left || c.invert_right || c.delay_left_ms > 0 || c.delay_right_ms > 0,
+  },
+];
+
+const TARGETS: { id: EqTarget; label: string; hint: string }[] = [
+  { id: "stereo", label: "Estéreo", hint: "O equalizador vale para tudo" },
+  { id: "mid", label: "Centro", hint: "Só o que está no meio: voz, baixo, bumbo" },
+  { id: "side", label: "Laterais", hint: "Só o que está nos lados: ambiente, coros" },
+];
+function setTarget(t: EqTarget) {
+  if (!preset.value) return;
+  preset.value.eq_target = t;
+  apply();
+}
+
+/** Curva pronta: troca só as bandas; correção do fone e efeitos continuam. */
+function useCurve(name: string) {
+  if (!preset.value) return;
+  preset.value.name = name;
+  preset.value.filters = eqCurve(name);
+  selected.value = -1;
+  info.value = `Curva "${name}" aplicada`;
+  apply();
+}
+
+async function pickPreset(value: string) {
+  const [kind, name] = [value.slice(0, 2), value.slice(2)];
+  if (kind === "c:") useCurve(name);
+  else await loadPreset(name);
+}
 async function loadPreset(name: string) {
   if (!name) return;
   try {
@@ -164,11 +220,16 @@ function resetPreset() {
       </button>
       <select
         class="rounded-app border border-app-border bg-app-panel px-3 py-2 text-app-text-strong"
-        :value="presets.includes(preset.name) ? preset.name : ''"
-        @change="loadPreset(($event.target as HTMLSelectElement).value)"
+        :value="presets.includes(preset.name) ? `p:${preset.name}` : ''"
+        @change="pickPreset(($event.target as HTMLSelectElement).value)"
       >
         <option value="" disabled>{{ preset.name }} (não salvo)</option>
-        <option v-for="p in presets" :key="p" :value="p">{{ p }}</option>
+        <optgroup v-if="presets.length" label="Meus presets">
+          <option v-for="p in presets" :key="p" :value="`p:${p}`">{{ p }}</option>
+        </optgroup>
+        <optgroup label="Curvas prontas">
+          <option v-for="c in EQ_CURVES" :key="c" :value="`c:${c}`">{{ c }}</option>
+        </optgroup>
       </select>
       <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text-strong" @click="savePreset">Salvar como…</button>
       <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text" @click="deletePreset">Apagar</button>
@@ -191,7 +252,7 @@ function resetPreset() {
 
     <section v-if="routingProblem" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
       <b class="text-app-danger">O som do player não está chegando ao DSP.</b>
-      No Mixer de volume do Windows, mude a saída do <b class="text-app-text-strong">Microsoft Edge</b> para
+      No Mixer de volume do Windows, mude a saída do <b class="text-app-text-strong">{{ player.state?.external ? "Spotify" : "Microsoft Edge" }}</b> para
       <b class="text-app-text-strong">"CABLE Input (VB-Audio Virtual Cable)"</b>.
       <button class="ml-2 rounded-app bg-app-card-raised px-3 py-1 text-app-text-strong" @click="dsp.openVolumeMixer()">
         Abrir o Mixer de volume
@@ -199,13 +260,42 @@ function resetPreset() {
     </section>
     <p v-if="status?.error" class="text-sm text-app-danger">{{ status.error }}</p>
 
+    <!-- Menu das seções -->
+    <div role="tablist" aria-label="Efeitos" class="flex flex-wrap gap-2">
+      <button
+        v-for="t in TABS"
+        :key="t.id"
+        role="tab"
+        :aria-selected="tab === t.id"
+        class="flex items-center gap-2 rounded-app px-3 py-1.5 text-sm font-semibold"
+        :class="tab === t.id ? 'bg-app-accent-soft text-app-accent' : 'bg-app-card text-app-text hover:bg-app-card-raised'"
+        @click="tab = t.id"
+      >
+        {{ t.label }}
+        <span v-if="t.on(preset)" class="h-1.5 w-1.5 rounded-full bg-app-accent" title="Em uso" />
+      </button>
+    </div>
+
     <!-- EQ paramétrico -->
-    <section class="rounded-app-lg bg-app-card p-4">
+    <section v-if="tab === 'eq'" class="rounded-app-lg bg-app-card p-4">
       <div class="mb-3 flex items-center">
         <h2 class="font-semibold text-app-text-strong">Equalizador paramétrico</h2>
-        <button class="ml-auto rounded-app bg-app-card-raised px-3 py-1 text-sm text-app-text-strong" @click="addBand">+ Banda</button>
+        <div class="ml-auto flex gap-2">
+          <button
+            v-for="t in TARGETS"
+            :key="t.id"
+            class="rounded-app px-3 py-1 text-sm"
+            :class="preset.eq_target === t.id ? 'bg-app-accent-soft text-app-accent' : 'bg-app-card-raised text-app-text'"
+            :title="t.hint"
+            :aria-pressed="preset.eq_target === t.id"
+            @click="setTarget(t.id)"
+          >
+            {{ t.label }}
+          </button>
+        </div>
+        <button class="ml-4 rounded-app bg-app-card-raised px-3 py-1 text-sm text-app-text-strong" @click="addBand">+ Banda</button>
       </div>
-      <EqCurve v-model:selected="selected" :preset="preset" :dimmed="!enabled" class="mb-4" @apply="apply" />
+      <EqCurve v-model:selected="selected" :preset="preset" :dimmed="!enabled" :class="{ 'mb-4': preset.filters.length }" @apply="apply" />
       <div v-for="(b, i) in preset.filters" :key="i" :class="selected === i ? 'ring-2 ring-app-accent' : ''" class="mb-2 flex items-center gap-3 rounded-app bg-app-panel px-3 py-2 text-sm" @pointerdown="selected = i">
         <span class="w-4 text-center font-semibold text-app-text-strong">{{ i + 1 }}</span>
         <input v-model="b.enabled" type="checkbox" class="accent-[var(--app-accent)]" @change="apply" />
@@ -236,10 +326,10 @@ function resetPreset() {
     </section>
 
     <!-- Pré-amplificação -->
-    <section class="rounded-app-lg bg-app-card p-4">
+    <section v-if="tab === 'eq'" class="rounded-app-lg bg-app-card p-4">
       <div class="flex items-center gap-4">
         <span class="w-40 font-semibold text-app-text-strong">Pré-amplificação</span>
-        <input v-model.number="preset.preamp_db" type="range" min="-24" max="12" step="0.1" class="flex-1 accent-[var(--app-accent)]" @input="apply" />
+        <input v-model.number="preset.preamp_db" type="range" min="-24" max="16" step="0.1" class="flex-1 accent-[var(--app-accent)]" @input="apply" />
         <span class="w-20 text-right tabular-nums">{{ preset.preamp_db.toFixed(1) }} dB</span>
       </div>
       <label class="mt-2 flex items-center gap-2 text-sm">
@@ -249,7 +339,7 @@ function resetPreset() {
     </section>
 
     <!-- Correção AutoEQ -->
-    <section class="rounded-app-lg bg-app-card p-4">
+    <section v-if="tab === 'fix'" class="rounded-app-lg bg-app-card p-4">
       <div class="mb-2 flex items-center gap-3">
         <h2 class="font-semibold text-app-text-strong">Correção do fone (AutoEQ)</h2>
         <button class="ml-auto rounded-app bg-app-card-raised px-3 py-1 text-sm text-app-text-strong" @click="showAutoeq = !showAutoeq">
@@ -282,8 +372,10 @@ function resetPreset() {
       </div>
     </section>
 
-    <SpatialEffects :preset="preset" @apply="apply" />
-    <OtherEffects :preset="preset" @apply="apply" />
+    <SpatialEffects v-if="tab === 'space'" :preset="preset" @apply="apply" />
+    <ToneEffects v-if="tab === 'tone'" :preset="preset" @apply="apply" />
+    <MasterEffects v-if="tab === 'master'" :preset="preset" @apply="apply" />
+    <OtherEffects v-if="tab === 'output'" :preset="preset" @apply="apply" />
 
     <p v-if="info" class="text-sm text-app-accent">{{ info }}</p>
     <p v-if="error" class="text-sm text-app-danger">{{ error }}</p>

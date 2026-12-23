@@ -1,0 +1,259 @@
+//! Liga os efeitos ao caminho do som: captura o "CABLE Output", processa e escreve na entrada padrão do
+//! CamillaDSP (captura `Stdin`, F32_LE). Só em memória: nada de áudio vai para disco.
+//! Uma vez ligado fica até o app fechar (neutro, não altera o som), para ligar e desligar sem corte.
+
+use super::{limit::Limit, Chain, Effects};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+/// O que o usuário escolheu; a thread do som lê a cada pacote.
+pub type Shared = Arc<Mutex<Effects>>;
+
+/// Termina sozinha quando o CamillaDSP fecha (a escrita falha).
+pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rate: u32, on_error: impl Fn(String) + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut work = Work { chain: Chain::new(rate as f64), limit: Limit::new(rate as f64), fx: Effects::default(), shared: fx, bytes: vec![] };
+        let mut last = String::new();
+        loop {
+            match capture(&mut out, &mut work, &device, rate) {
+                Ok(()) => return,
+                // O cabo sumiu ou mudou de formato: avisa uma vez e tenta de novo.
+                Err(e) => {
+                    let e = format!("captura do cabo: {}", e.message());
+                    if e != last {
+                        on_error(e.clone());
+                        last = e;
+                    }
+                }
+            }
+            // Sem o cabo, silêncio: o CamillaDSP não fica preso esperando a entrada.
+            if work.send(&mut out, &vec![0.0; rate as usize / 2 * 2]).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+struct Work {
+    chain: Chain,
+    limit: Limit,
+    fx: Effects,
+    shared: Shared,
+    bytes: Vec<u8>,
+}
+
+impl Work {
+    fn send(&mut self, out: &mut impl Write, samples: &[f32]) -> std::io::Result<()> {
+        // Se a tela está mudando os valores agora, usa os anteriores: o som não espera.
+        if let Ok(fx) = self.shared.try_lock() {
+            self.fx.clone_from(&fx);
+        }
+        self.bytes.clear();
+        for s in samples.chunks_exact(2) {
+            let y = self.limit.run(self.chain.run([s[0] as f64, s[1] as f64], &self.fx));
+            for v in y {
+                self.bytes.extend((v as f32).to_le_bytes());
+            }
+        }
+        out.write_all(&self.bytes)
+    }
+}
+
+/// Fecha o evento do Windows ao sair, com erro ou sem.
+struct Event(windows::Win32::Foundation::HANDLE);
+impl Drop for Event {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// Ok = o CamillaDSP fechou; Err = a captura falhou.
+fn capture(out: &mut impl Write, work: &mut Work, device: &str, rate: u32) -> windows::core::Result<()> {
+    unsafe {
+        let d = crate::dsp::output::find(eCapture, device)?;
+        let client: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+        let format = WAVEFORMATEX {
+            wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
+            nChannels: 2,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * 8,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &format, None)?;
+        let event = Event(CreateEventW(None, false, false, None)?);
+        client.SetEventHandle(event.0)?;
+        let input: IAudioCaptureClient = client.GetService()?;
+        client.Start()?;
+        let mut samples: Vec<f32> = vec![];
+        let mut fed = Instant::now();
+        loop {
+            WaitForSingleObject(event.0, 50);
+            samples.clear();
+            while input.GetNextPacketSize()? > 0 {
+                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                input.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                let n = frames as usize * 2;
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                    samples.resize(samples.len() + n, 0.0);
+                } else {
+                    samples.extend_from_slice(std::slice::from_raw_parts(data as *const f32, n));
+                }
+                input.ReleaseBuffer(frames)?;
+            }
+            if samples.is_empty() {
+                // Cabo parado: silêncio no ritmo do relógio.
+                if fed.elapsed() < Duration::from_millis(50) {
+                    continue;
+                }
+                samples.resize((fed.elapsed().as_secs_f64().min(0.2) * rate as f64) as usize * 2, 0.0);
+            }
+            fed = Instant::now();
+            if work.send(out, &samples).is_err() {
+                return Ok(());
+            }
+            // O CamillaDSP parou de ler (troca de saída): joga fora o que juntou, para o som não atrasar.
+            if fed.elapsed() > Duration::from_millis(100) {
+                while input.GetNextPacketSize()? > 0 {
+                    let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                    input.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                    input.ReleaseBuffer(frames)?;
+                }
+                fed = Instant::now();
+            }
+        }
+    }
+}
+
+/// Som de verdade: tom no cabo → efeitos → CamillaDSP → saída padrão, a −60 dB. Precisa do VB-CABLE e do Sintron fechado.
+/// cargo test --release som_de_verdade -- --ignored --nocapture
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsp::{output, preset};
+    use serde_json::{json, Value};
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn play_tone(on: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
+        std::thread::spawn(move || unsafe {
+            let d = output::find(eRender, "CABLE Input (VB-Audio Virtual Cable)").unwrap();
+            let client: IAudioClient = d.Activate(CLSCTX_ALL, None).unwrap();
+            let f = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: 48000, nAvgBytesPerSec: 384000, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 1_000_000, 0, &f, None).unwrap();
+            let (size, r): (u32, IAudioRenderClient) = (client.GetBufferSize().unwrap(), client.GetService().unwrap());
+            client.Start().unwrap();
+            let mut n = 0u64;
+            while !stop.load(Ordering::SeqCst) {
+                let free = size - client.GetCurrentPadding().unwrap();
+                let p = r.GetBuffer(free).unwrap() as *mut f32;
+                for i in 0..free as usize {
+                    let v = if on.load(Ordering::SeqCst) { 0.25 * (n as f64 * 100.0 * 2.0 * std::f64::consts::PI / 48000.0).sin() } else { 0.0 };
+                    *p.add(2 * i) = v as f32;
+                    *p.add(2 * i + 1) = v as f32;
+                    n += 1;
+                }
+                r.ReleaseBuffer(free, 0).unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+    }
+
+    fn ask(cmds: &[Value]) -> Vec<Value> {
+        let (mut s, _) = tungstenite::connect("ws://127.0.0.1:12351").unwrap();
+        let r = cmds
+            .iter()
+            .map(|c| {
+                s.send(tungstenite::Message::Text(c.to_string().into())).unwrap();
+                let r: Value = serde_json::from_str(s.read().unwrap().to_text().unwrap()).unwrap();
+                r.as_object().unwrap().values().next().unwrap().clone()
+            })
+            .collect();
+        let _ = s.close(None);
+        while s.read().is_ok() {}
+        r
+    }
+    fn rms() -> f64 {
+        ask(&[json!("GetPlaybackSignalRms")])[0]["value"][0].as_f64().unwrap()
+    }
+    fn wait(up: bool) -> u128 {
+        let t = Instant::now();
+        while (rms() > -90.0) != up {
+            assert!(t.elapsed().as_secs() < 8, "o som não {}", if up { "chegou" } else { "parou" });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        t.elapsed().as_millis()
+    }
+
+    #[test]
+    #[ignore]
+    fn som_de_verdade() {
+        let t0 = Instant::now();
+        let outs = output::list().unwrap();
+        let out = output::pick(None, &outs).unwrap();
+        let mut p = preset::Preset { preamp_db: -60.0, ..Default::default() };
+        p.limiter.enabled = false;
+        let mut d = preset::Devices { piped: true, playback_device: Some(out.into()), samplerate: output::rate(out).unwrap(), ..Default::default() };
+        let file = std::env::temp_dir().join("sintron_stage.json");
+        std::fs::write(&file, preset::to_camilla(&p, &d, true).to_string()).unwrap();
+        let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/camilladsp-x86_64-pc-windows-msvc.exe");
+        let mut cmd = Command::new(bin);
+        cmd.arg("-p").arg("12351").arg(&file).stdin(Stdio::piped()).stdout(Stdio::null());
+        let mut proc = crate::procjob::Managed::spawn(&mut cmd).unwrap();
+        let fx = Shared::default();
+        run(proc.child.stdin.take().unwrap(), fx.clone(), d.capture_device.clone(), 48000, |e| panic!("{e}"));
+        let (on, stop) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        play_tone(on.clone(), stop.clone());
+        std::thread::sleep(Duration::from_secs(2));
+        eprintln!("[{:.2} s] som na saída: {:.1} dB", t0.elapsed().as_secs_f64(), rms());
+        wait(true);
+        let delay = |label: &str| {
+            on.store(false, Ordering::SeqCst);
+            let down = wait(false);
+            std::thread::sleep(Duration::from_millis(300));
+            on.store(true, Ordering::SeqCst);
+            eprintln!("[{:.2} s] {label}: para em {down} ms, volta em {} ms", t0.elapsed().as_secs_f64(), wait(true));
+            assert!(down < 700, "som atrasado");
+        };
+        delay("neutro");
+        // Um efeito muda o som sem reiniciar nada.
+        std::thread::sleep(Duration::from_millis(500));
+        let before = rms();
+        fx.lock().unwrap().bass_db = 12.0;
+        std::thread::sleep(Duration::from_secs(1));
+        eprintln!("[{:.2} s] com graves: {before:.1} → {:.1} dB", t0.elapsed().as_secs_f64(), rms());
+        assert!(rms() > before + 4.0);
+        *fx.lock().unwrap() = Effects::default();
+        eprintln!("[{:.2} s] reabrindo", t0.elapsed().as_secs_f64());
+        // Troca de saída: os fluxos reabrem com a entrada pela metade.
+        d.chunksize = 2048;
+        ask(&[json!({ "SetConfigJson": preset::to_camilla(&p, &d, true).to_string() })]);
+        std::thread::sleep(Duration::from_secs(2));
+        wait(true);
+        d.chunksize = 1024;
+        ask(&[json!({ "SetConfigJson": preset::to_camilla(&p, &d, true).to_string() })]);
+        std::thread::sleep(Duration::from_secs(3));
+        wait(true);
+        delay("depois de reabrir");
+        let mut drops = 0;
+        for i in 0..200 {
+            if rms() < -80.0 {
+                drops += 1;
+            }
+            if i % 50 == 0 {
+                let r = ask(&[json!("GetBufferLevel"), json!("GetRateAdjust"), json!("GetProcessingLoad"), json!("GetState")]);
+                eprintln!("[{:.2} s] buffer {} ajuste {} carga {} estado {}", t0.elapsed().as_secs_f64(), r[0]["value"], r[1]["value"], r[2]["value"], r[3]["value"]);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        stop.store(true, Ordering::SeqCst);
+        assert_eq!(drops, 0, "o som falhou");
+    }
+}

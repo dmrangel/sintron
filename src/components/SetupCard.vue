@@ -19,6 +19,15 @@ async function saveClientId() {
   }
 }
 
+async function useApp() {
+  try {
+    await api.setAppMode(true);
+    emit("changed");
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
 async function login() {
   error.value = "";
   busy.value = true;
@@ -64,6 +73,13 @@ async function login() {
         {{ busy ? "Aguardando o navegador..." : "Entrar com o Spotify" }}
       </button>
     </template>
+
+    <div class="mt-5 border-t border-app-border pt-4 text-sm">
+      <p class="mb-3 text-app-text-muted">
+        Sem Premium? O aplicativo do Spotify toca, com os anúncios da conta grátis, e o Sintron cuida do som e dos controles.
+      </p>
+      <button class="w-full rounded-app bg-app-card-raised px-4 py-2 font-semibold text-app-text-strong" @click="useApp">Usar com o aplicativo do Spotify</button>
+    </div>
 
     <p v-if="error" class="mt-3 text-sm text-app-danger">{{ error }}</p>
   </div>
