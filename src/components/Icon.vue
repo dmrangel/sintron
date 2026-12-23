@@ -11,6 +11,8 @@ const paths: Record<string, string> = {
   gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   back: "M20 12H4M11 5l-7 7 7 7",
   check: "M5 12.5l5 5 9-10",
+  expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  collapse: "M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6",
   chevron: "M6 9l6 6 6-6",
   grip: "M5 9h14M5 15h14",
   logout: "M10 4H5v16h5M15 8l4 4-4 4M19 12H10",

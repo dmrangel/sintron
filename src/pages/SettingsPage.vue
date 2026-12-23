@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { adaptive } from "../adaptive";
 import DesktopSettings from "../components/DesktopSettings.vue";
 import PlayerLog from "../components/PlayerLog.vue";
 import { attempt } from "../library";
 import { api, player } from "../player";
 import { setTheme, theme, THEMES } from "../theme";
+import { shown } from "../visualizer";
 
 const uri = ref("");
 async function playUri() {
@@ -33,6 +35,20 @@ async function playUri() {
         <span class="font-medium text-app-text-strong">{{ t.label }}</span>
       </button>
     </div>
+    <label class="mt-3 flex items-start gap-3 py-1.5">
+      <input v-model="adaptive" type="checkbox" class="mt-1 accent-app-accent" />
+      <span>
+        <span class="block text-app-text-strong">Tema adaptativo</span>
+        <span class="block text-sm text-app-text-muted">O aplicativo e o visualizador usam as cores da capa da música.</span>
+      </span>
+    </label>
+    <label class="flex items-start gap-3 py-1.5">
+      <input v-model="shown" type="checkbox" class="mt-1 accent-app-accent" />
+      <span>
+        <span class="block text-app-text-strong">Visualizador</span>
+        <span class="block text-sm text-app-text-muted">Janelinha no canto inferior esquerdo. Desligado, não usa processador.</span>
+      </span>
+    </label>
   </section>
 
   <DesktopSettings />
