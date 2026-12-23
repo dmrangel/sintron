@@ -1,13 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- Ícone do Spotron: "S" em forma de onda com o ponto arrastável da curva de EQ. Desenho próprio.
-       Gerar o icon.ico: npx tauri icon src-tauri/icons/icon.svg -o <pasta> e copiar só o .ico. -->
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f333d"/><stop offset="1" stop-color="#121317"/></linearGradient>
-    <linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1bd96a"/><stop offset="1" stop-color="#3fd8ff"/></linearGradient>
-  </defs>
-  <rect x="16" y="16" width="992" height="992" rx="228" fill="url(#bg)"/>
-  <g transform="translate(512 512) scale(1.2) translate(-516 -508)">
-    <path d="M720 318 C660 236 330 222 318 392 C308 540 716 484 706 634 C694 804 364 788 304 706" fill="none" stroke="url(#g)" stroke-width="120" stroke-linecap="round"/>
-    <circle cx="720" cy="318" r="94" fill="#fff"/>
+  <!-- Gerado por gerar.py -->
+  <rect x="16" y="16" width="992" height="992" rx="228" fill="#16181c"/>
+  <path d="M668 262C616 214 566 200 504 200C392 200 312 252 312 338C312 432 400 462 512 478C654 498 742 548 742 664C742 776 652 830 532 830C424 830 330 800 280 742" fill="none" stroke="#1bd96a" stroke-width="146" stroke-linecap="round"/>
+  <g fill="none" stroke="#16181c">
+    <path stroke-width="56" d="M392 640Q260 810 392 980" transform="rotate(8 326 810)"/>
+    <path stroke-width="42" d="M494 640Q362 810 494 980" transform="rotate(4 428 810)"/>
+    <path stroke-width="31" d="M592 640Q460 810 592 980" transform="rotate(-2 526 810)"/>
+    <path stroke-width="22" d="M682 640Q550 810 682 980" transform="rotate(-10 616 810)"/>
   </g>
+  <circle cx="664" cy="260" r="50" fill="#fff"/>
 </svg>

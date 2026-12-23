@@ -51,6 +51,7 @@ export const api = {
   logout: () => invoke<void>("logout"),
   playUri: (input: string) => invoke<string>("play_uri", { input }),
   transferHere: () => invoke<void>("transfer_here"),
+  openLyrics: () => invoke<void>("open_lyrics"),
   pause: () => invoke<void>("pause"),
   resume: () => invoke<void>("resume"),
   next: () => invoke<void>("next"),

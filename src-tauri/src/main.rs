@@ -59,6 +59,7 @@ fn main() {
             commands::logout,
             commands::play_uri,
             commands::transfer_here,
+            commands::open_lyrics,
             commands::pause,
             commands::resume,
             commands::next,

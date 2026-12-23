@@ -96,6 +96,13 @@ pub async fn play_uri(app: AppHandle, input: String) -> Result<String, String> {
     Ok(uri)
 }
 
+/// Abre no navegador a tela de letra do player web do Spotify, que mostra a da música que está tocando.
+/// Só um link: as regras do Spotify (III.5) não deixam integrar letras de outro serviço no app.
+#[tauri::command]
+pub fn open_lyrics() -> Result<(), String> {
+    tauri_plugin_opener::open_url("https://open.spotify.com/lyrics", None::<&str>).map_err(|e| format!("não abri o navegador: {e}"))
+}
+
 #[tauri::command]
 pub async fn transfer_here(app: AppHandle) -> Result<(), String> {
     blocking(move || {

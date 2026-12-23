@@ -155,6 +155,15 @@ function onSeekChange() {
 
     <!-- Volume -->
     <div class="flex w-48 items-center gap-2 text-app-text-muted">
+      <button
+        class="mr-2 hover:text-app-text-strong disabled:opacity-40"
+        title="Ver a letra no Spotify (abre o navegador)"
+        aria-label="Ver a letra no Spotify"
+        :disabled="!st?.track"
+        @click="run(api.openLyrics)"
+      >
+        <Icon name="lyrics" />
+      </button>
       <Icon name="volume" />
       <input
         v-model.number="volume"

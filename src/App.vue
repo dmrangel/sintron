@@ -36,16 +36,22 @@ async function refresh() {
 }
 
 function onKey(e: KeyboardEvent) {
-  const typing = /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test((e.target as HTMLElement).tagName);
+  // Espaço é sempre tocar/pausar, mesmo com um botão em foco (o Enter continua acionando o botão).
+  // A exceção é campo de texto. Só checkbox não aceita Enter, então ele também aceita (abaixo).
+  const el = e.target as HTMLInputElement;
+  const typing = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|number)$/.test(el.type));
   if (e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
     go({ name: "search" });
   } else if (e.altKey && e.key === "ArrowLeft") {
     e.preventDefault();
     back();
-  } else if (e.code === "Space" && !typing && player.state?.track) {
+  } else if (e.key === "Enter" && el.type === "checkbox") {
     e.preventDefault();
-    attempt(player.state.paused ? api.resume : api.pause);
+    el.click();
+  } else if (e.code === "Space" && !typing) {
+    e.preventDefault();
+    if (player.state?.track && !e.repeat) attempt(player.state.paused ? api.resume : api.pause);
   }
 }
 // Botão "voltar" do mouse.
@@ -53,12 +59,12 @@ const onMouse = (e: MouseEvent) => e.button === 3 && back();
 
 onMounted(async () => {
   startListening();
-  window.addEventListener("keydown", onKey);
+  window.addEventListener("keydown", onKey, true);
   window.addEventListener("mouseup", onMouse);
   await refresh();
 });
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("keydown", onKey, true);
   window.removeEventListener("mouseup", onMouse);
 });
 
