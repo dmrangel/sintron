@@ -1,7 +1,7 @@
 // Reordenar a fila. A Web API só adiciona no fim (conferido em 23/12/2026), então mandamos tocar de novo a
 // lista na ordem nova, a partir do ponto em que a música atual está.
 import { lib, type Item } from "./library";
-import { api, player } from "./player";
+import { api, player, positionAt } from "./player";
 
 /** URIs da última lista que o app mandou tocar: a fila do Spotify só mostra as próximas. */
 let source: string[] = [];
@@ -25,9 +25,7 @@ export async function applyOrder(next: Item[]) {
   const uris = newOrder(current, next.filter((i) => i.playable && i.uri !== current).map((i) => i.uri), source, s.shuffle);
   // Com o aleatório ligado o Spotify embaralharia a ordem escolhida.
   if (s.shuffle) await lib.setShuffle(false);
-  const now = player.state ?? s;
-  const position = now.paused ? now.position : Math.min(now.position + (Date.now() - now.ts), now.duration);
-  await lib.playTracks(uris, position);
+  await lib.playTracks(uris, positionAt());
   if (s.paused) await api.pause();
   source = uris;
 }

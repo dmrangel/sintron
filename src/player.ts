@@ -60,6 +60,16 @@ export const api = {
   setVolume: (percent: number) => invoke<void>("set_volume", { percent: Math.round(percent) }),
 };
 
+/** Posição agora, em ms: a página do SDK só informa a cada 1 s, o resto é interpolado. */
+export function positionAt(now = Date.now()) {
+  const s = player.state;
+  if (!s) return 0;
+  return Math.min(s.paused ? s.position : s.position + (now - s.ts), s.duration);
+}
+
+/** Como nos outros players: depois de 3 s volta ao começo da música; antes disso, vai para a anterior. */
+export const previous = () => (positionAt() > 3000 ? api.seek(0) : api.prev());
+
 /** A faixa atual no formato usado para reconhecer a mesma música nas listas. */
 export function currentSong() {
   const s = player.state;

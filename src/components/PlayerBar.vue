@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { dsp } from "../dsp";
 import { checkLikes, lib } from "../library";
-import { api, currentSong, fmtTime, player } from "../player";
+import { api, currentSong, fmtTime, player, positionAt, previous } from "../player";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
 
@@ -18,12 +18,7 @@ onMounted(async () => {
 onUnmounted(() => clearInterval(timer));
 
 const st = computed(() => player.state);
-const position = computed(() => {
-  const s = st.value;
-  if (!s) return 0;
-  const p = s.paused ? s.position : s.position + (now.value - s.ts);
-  return Math.min(p, s.duration);
-});
+const position = computed(() => positionAt(now.value));
 // Volume do app = volume principal do CamillaDSP (o SDK fica em 100%; o loudness acompanha este volume).
 const volume = ref(100);
 let volBusy = false;
@@ -91,7 +86,7 @@ function onSeekChange() {
         <button :class="st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
           <Icon name="shuffle" />
         </button>
-        <button class="hover:text-app-text-strong" title="Anterior" aria-label="Anterior" @click="run(api.prev)"><Icon name="prev" /></button>
+        <button class="hover:text-app-text-strong" title="Anterior" aria-label="Anterior" @click="run(previous)"><Icon name="prev" /></button>
         <button
           class="flex h-10 w-10 items-center justify-center rounded-full bg-app-text-strong text-app-bg hover:scale-105"
           :title="st?.paused === false ? 'Pausar' : 'Tocar'"

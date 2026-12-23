@@ -115,3 +115,19 @@ test("registro do player abre, mostra as linhas e fecha", async () => {
   expect([b.attributes("aria-expanded"), w.get("#player-log").attributes("inert")]).toEqual(["true", undefined]);
   expect(w.get("#player-log").text()).toContain("o Edge do player fechou");
 });
+
+// 23/12/2026: Anterior sempre pulava para a música de antes.
+test("Anterior volta ao começo da música, e só no comecinho vai para a de antes", async () => {
+  const click = async (position: number, ago: number) => {
+    invoke.mockClear();
+    listeners["player-state"]({ payload: state({ position, duration: 200_000, ts: Date.now() - ago }) });
+    await flushPromises();
+    await w.get("[aria-label=Anterior]").trigger("click");
+    return [calls("seek"), calls("prev")];
+  };
+  expect(await click(60_000, 0)).toEqual([1, 0]);
+  expect(invoke).toHaveBeenCalledWith("seek", { positionMs: 0 });
+  expect(await click(1000, 0)).toEqual([0, 1]);
+  // Conta o tempo desde a última atualização do player.
+  expect(await click(2500, 900)).toEqual([1, 0]);
+});
