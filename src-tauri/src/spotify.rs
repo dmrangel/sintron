@@ -12,6 +12,7 @@ use reqwest::Method;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -222,6 +223,7 @@ impl Spotify {
         let retry = r.headers().get("retry-after").and_then(|h| h.to_str().ok()).map(str::to_owned);
         let text = r.text().unwrap_or_default();
         let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        log_request(&endpoint, units(query), status, retry.as_deref());
         if status == 429 {
             let quota = json["error"]["reason"] == "QUOTA_EXCEEDED";
             let secs = retry.and_then(|s| s.trim().parse().ok()).unwrap_or(if quota { 600 } else { 5 });
@@ -232,6 +234,26 @@ impl Spotify {
             return Err(pause_text(pause, now).unwrap_or_default());
         }
         Ok((status, json))
+    }
+}
+
+/// Quantos itens o pedido busca: o Spotify desconta a cota por item.
+fn units(query: &[(&str, String)]) -> usize {
+    query.iter().find(|(k, _)| *k == "ids").map_or(1, |(_, v)| v.split(',').count())
+}
+
+/// Um pedido por linha em api.log (hora, endpoint, itens, resposta), para saber o que gasta a cota.
+/// Sem o texto da busca, IDs nem token.
+fn log_request(endpoint: &str, units: usize, status: u16, retry: Option<&str>) {
+    let dir = config::local_dir();
+    let path = dir.join("api.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::rename(&path, dir.join("api.old.log"));
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let wait = retry.map(|s| format!(" retry-after={s}")).unwrap_or_default();
+        let _ = writeln!(f, "[{}] {endpoint} itens={units} {status}{wait}", config::now_secs());
     }
 }
 
@@ -285,7 +307,7 @@ fn valid(kind: &str, id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint, parse_uri, pause_text, Pause};
+    use super::{endpoint, parse_uri, pause_text, units, Pause};
     use reqwest::Method;
     use std::time::{Duration, Instant};
 
@@ -298,6 +320,12 @@ mod tests {
         assert!(pause_text(p(600, true), now).unwrap().ends_with("volta em até 10 min"));
         assert!(pause_text(p(5, false), now).unwrap().ends_with("em 5 s"));
         assert_eq!(pause_text(p(5, true), now + Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn cota_conta_por_item() {
+        assert_eq!(units(&[("ids", "a,b,c".into())]), 3);
+        assert_eq!(units(&[("limit", "50".into())]), 1);
     }
 
     #[test]
