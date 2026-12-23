@@ -60,6 +60,12 @@ export const api = {
   setVolume: (percent: number) => invoke<void>("set_volume", { percent: Math.round(percent) }),
 };
 
+/** A faixa atual no formato usado para reconhecer a mesma música nas listas. */
+export function currentSong() {
+  const s = player.state;
+  return s?.track ? { uri: s.track.uri, name: s.track.name, artists: s.track.artists, ms: s.duration } : null;
+}
+
 export function fmtTime(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

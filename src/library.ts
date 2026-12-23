@@ -1,6 +1,6 @@
 // Navegação e biblioteca (espelha src-tauri/src/library.rs).
 import { invoke } from "@tauri-apps/api/core";
-import { reactive, ref } from "vue";
+import { reactive, ref, shallowReactive } from "vue";
 
 export interface Ref {
   id: string;
@@ -39,7 +39,7 @@ export const lib = {
   top: (kind: "tracks" | "artists") => invoke<Page>("lib_top", { kind }),
   queue: () => invoke<{ current: Item | null; next: Item[] }>("lib_queue"),
   areLiked: (uris: string[]) => invoke<boolean[]>("lib_are_liked", { uris }),
-  setLiked: (uri: string, liked: boolean) => invoke<void>("lib_set_liked", { uri, liked }),
+  setLiked: (uris: string[], liked: boolean) => invoke<void>("lib_set_liked", { uris, liked }),
   playContext: (context: string, start?: string) => invoke<void>("play_context", { context, start: start ?? null }),
   playTracks: (uris: string[]) => invoke<void>("play_tracks", { uris }),
   queueAdd: (uri: string) => invoke<void>("queue_add", { uri }),
@@ -59,7 +59,12 @@ export function cached<T>(key: string, load: () => Promise<T>, ttlMs = 5 * 60_00
 }
 export function forget(prefix = "") {
   for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
-  if (!prefix) likes.clear();
+  if (!prefix) {
+    likes.clear();
+    versions.clear();
+    indexedAt = null;
+    session++;
+  }
 }
 
 // ---- Curtidas ----
@@ -69,13 +74,80 @@ const asking = new Set<string>();
 let wanted: string[] = [];
 const isTrack = (uri: string) => uri.startsWith("spotify:track:");
 
+// O Spotify tem mais de um URI para a mesma música (relançamento, single e álbum, troca por país) e toca um
+// diferente do que está na lista. O campo que ligava os dois (linked_from) saiu da API em fev/2026, então
+// a mesma música é a de mesmo título, mesmos artistas e duração igual (até 2 s).
+export interface Song {
+  uri: string;
+  name: string;
+  artists: string;
+  ms: number;
+}
+export const songOf = (i: Item): Song => ({ uri: i.uri, name: i.name, artists: i.subtitle, ms: i.duration_ms ?? 0 });
+const songKey = (s: Song) => `${s.name}|${s.artists}`.toLowerCase();
+const sameLength = (a: number, b: number) => a > 0 && b > 0 && Math.abs(a - b) <= 2000;
+export const sameSong = (a: Song, b: Song) => a.uri === b.uri || (songKey(a) === songKey(b) && sameLength(a.ms, b.ms));
+
+/** URIs já vistos de cada música, com a duração. */
+const versions = shallowReactive(new Map<string, Map<string, number>>());
+function remember(s: Song) {
+  if (!isTrack(s.uri)) return;
+  const k = songKey(s);
+  const known = versions.get(k);
+  if (!known) versions.set(k, shallowReactive(new Map([[s.uri, s.ms]])));
+  else if (known.get(s.uri) !== s.ms) known.set(s.uri, s.ms);
+}
+const likedVersions = (s: Song) =>
+  [...(versions.get(songKey(s)) ?? [])].filter(([u, ms]) => likes.get(u) && (u === s.uri || sameLength(ms, s.ms))).map(([u]) => u);
+/** Curtida em qualquer versão? undefined = ainda não sabemos. */
+export function isLiked(s: Song): boolean | undefined {
+  return likes.get(s.uri) || likedVersions(s).length > 0 || likes.get(s.uri);
+}
+
+/** Músicas da própria lista de curtidas. */
+export function markLiked(songs: Song[]) {
+  for (const s of songs) {
+    remember(s);
+    if (isTrack(s.uri)) likes.set(s.uri, true);
+  }
+}
+
+// Lê a lista de curtidas uma vez por sessão, devagar: só ela mostra que outra versão foi curtida.
+let indexedAt: number | null = null;
+let session = 0;
+async function indexLiked() {
+  if (indexedAt !== null && Date.now() - indexedAt < 60_000) return;
+  indexedAt = Infinity;
+  const mine = session;
+  try {
+    for (let offset: number | null = 0, n = 0; offset !== null && n < 200; n++) {
+      const at: number = offset;
+      const p = await cached(`liked:${at}`, () => lib.liked(at));
+      if (mine !== session) return;
+      for (const i of p.items) {
+        remember(songOf(i));
+        // Se o usuário descurtiu durante a leitura, vale o clique.
+        if (isTrack(i.uri) && !likes.has(i.uri)) likes.set(i.uri, true);
+      }
+      offset = p.next;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  } catch {
+    // Cota ou rede: tenta de novo na próxima lista aberta, depois de 1 min.
+    if (mine === session) indexedAt = Date.now();
+  }
+}
+
 /** Descobre se as faixas estão curtidas, juntando os pedidos em lotes de 40 (limite do Spotify). */
-export function checkLikes(uris: string[], again = false) {
-  for (const u of uris) {
+export function checkLikes(songs: Song[], again = false) {
+  for (const s of songs) {
+    remember(s);
+    const u = s.uri;
     if (!isTrack(u) || asking.has(u) || (!again && likes.has(u))) continue;
     asking.add(u);
     if (wanted.push(u) === 1) setTimeout(flushLikes, 50);
   }
+  indexLiked();
 }
 async function flushLikes() {
   const all = wanted;
@@ -97,15 +169,18 @@ async function flushLikes() {
 }
 
 const saving = new Set<string>();
-/** Curte ou descurte: o coração muda na hora e volta atrás se o Spotify recusar. */
-export async function toggleLike(uri: string) {
-  const was = likes.get(uri);
-  if (was === undefined || saving.has(uri)) return;
-  saving.add(uri);
-  likes.set(uri, !was);
-  if (await attempt(() => lib.setLiked(uri, !was), was ? "Removida das curtidas" : "Adicionada às curtidas")) forget("liked");
-  else likes.set(uri, was);
-  saving.delete(uri);
+/** Curte ou descurte (todas as versões): o coração muda na hora e volta atrás se o Spotify recusar. */
+export async function toggleLike(s: Song) {
+  const was = isLiked(s);
+  const key = songKey(s);
+  if (was === undefined || saving.has(key)) return;
+  saving.add(key);
+  const uris = was ? [...new Set([s.uri, ...likedVersions(s)])].slice(0, 40) : [s.uri];
+  const before = uris.map((u) => likes.get(u));
+  uris.forEach((u) => likes.set(u, !was));
+  if (await attempt(() => lib.setLiked(uris, !was), was ? "Removida das curtidas" : "Adicionada às curtidas")) forget("liked");
+  else uris.forEach((u, n) => (before[n] === undefined ? likes.delete(u) : likes.set(u, before[n])));
+  saving.delete(key);
 }
 
 // ---- Rotas ----

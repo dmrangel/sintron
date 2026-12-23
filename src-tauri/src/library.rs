@@ -276,9 +276,12 @@ pub async fn lib_are_liked(app: AppHandle, uris: Vec<String>) -> Result<Vec<bool
 }
 
 #[tauri::command]
-pub async fn lib_set_liked(app: AppHandle, uri: String, liked: bool) -> Result<(), String> {
+pub async fn lib_set_liked(app: AppHandle, uris: Vec<String>, liked: bool) -> Result<(), String> {
+    if uris.is_empty() || uris.len() > 40 {
+        return Err("altere de 1 a 40 faixas por vez".into());
+    }
     let method = if liked { Method::PUT } else { Method::DELETE };
-    call(app, method, "/me/library".into(), vec![("uris", uri)], None).await.map(|_| ())
+    call(app, method, "/me/library".into(), vec![("uris", uris.join(","))], None).await.map(|_| ())
 }
 
 fn device(app: &AppHandle) -> Result<String, String> {

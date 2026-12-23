@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { watch } from "vue";
-import { attempt, checkLikes, go, lib, likes, type Item } from "../library";
-import { fmtTime, player } from "../player";
+import { computed, watch } from "vue";
+import { attempt, checkLikes, go, isLiked, lib, markLiked, sameSong, songOf, type Item } from "../library";
+import { currentSong, fmtTime, player } from "../player";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
 
@@ -17,11 +17,11 @@ const props = defineProps<{
 // Só as faixas novas de cada página; descurtir aqui mantém a linha na tela, para poder desfazer.
 const seen = new Set<string>();
 watch(
-  () => props.items.map((t) => t.uri),
-  (uris) => {
-    const fresh = uris.filter((u) => !seen.has(u));
-    fresh.forEach((u) => seen.add(u));
-    if (props.allLiked) fresh.forEach((u) => likes.set(u, true));
+  () => props.items.map(songOf),
+  (songs) => {
+    const fresh = songs.filter((s) => !seen.has(s.uri));
+    fresh.forEach((s) => seen.add(s.uri));
+    if (props.allLiked) markLiked(fresh);
     else checkLikes(fresh);
   },
   { immediate: true },
@@ -36,7 +36,14 @@ function play(i: number) {
       : lib.playTracks(props.items.slice(i, i + 100).filter((x) => x.playable).map((x) => x.uri)),
   );
 }
-const isCurrent = (t: Item) => player.state?.track?.uri === t.uri;
+// O URI exato, se estiver na lista; senão, outra versão da mesma música.
+const playing = computed(() => player.state?.track?.uri);
+const exact = computed(() => props.items.some((t) => t.uri === playing.value));
+function isCurrent(t: Item) {
+  if (exact.value || !playing.value) return t.uri === playing.value;
+  const s = currentSong();
+  return !!s && sameSong(s, songOf(t));
+}
 </script>
 
 <template>
@@ -78,8 +85,8 @@ const isCurrent = (t: Item) => player.state?.track?.uri === t.uri;
       >
         {{ t.album.name }}
       </button>
-      <span class="flex w-5 shrink-0" :class="{ 'opacity-0 focus-within:opacity-100 group-hover:opacity-100': !likes.get(t.uri) }">
-        <LikeButton :uri="t.uri" />
+      <span class="flex w-5 shrink-0" :class="{ 'opacity-0 focus-within:opacity-100 group-hover:opacity-100': !isLiked(songOf(t)) }">
+        <LikeButton :song="songOf(t)" />
       </span>
       <button
         class="text-app-text-muted opacity-0 hover:text-app-text-strong focus-visible:opacity-100 group-hover:opacity-100"

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { dsp } from "../dsp";
 import { checkLikes, lib } from "../library";
-import { api, fmtTime, player } from "../player";
+import { api, currentSong, fmtTime, player } from "../player";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
 
@@ -48,8 +48,9 @@ async function sendVolume() {
 }
 const dragging = ref<number | null>(null);
 
+const song = computed(currentSong);
 // Curtida da faixa atual: consulta de novo a cada faixa, porque pode ter mudado em outro aparelho.
-watch(() => st.value?.track?.uri, (uri) => uri && checkLikes([uri], true), { immediate: true });
+watch(() => st.value?.track?.uri, () => song.value && checkLikes([song.value], true), { immediate: true });
 const REPEAT = ["off", "context", "track"] as const;
 const nextRepeat = () => lib.setRepeat(REPEAT[((st.value?.repeat ?? 0) + 1) % 3]);
 
@@ -81,7 +82,7 @@ function onSeekChange() {
         <div class="truncate font-semibold text-app-text-strong">{{ st?.track?.name ?? "Nada tocando" }}</div>
         <div class="truncate text-sm text-app-text-muted">{{ st?.track?.artists ?? "" }}</div>
       </div>
-      <LikeButton v-if="st?.track" :uri="st.track.uri" class="ml-1" />
+      <LikeButton v-if="song" :song="song" class="ml-1" />
     </div>
 
     <!-- Controles e progresso -->
