@@ -13,9 +13,10 @@ passa o som por um processador de áudio (CamillaDSP) antes de chegar aos fones.
 - **Equalizador paramétrico** com curva arrastável, correção de fone (arquivos do AutoEq), presets e limiter.
 - **Efeitos:** crossfeed para fones, Ambiophonic R.A.C.E. para caixas, loudness, balanço, mono, atraso e fase.
 - **Dispositivo Connect:** aparece como "Sintron" no celular.
+- **Windows:** teclas de mídia, bandeja (fechar a janela não para a música), atalhos globais e abrir com o Windows.
 - **Temas** escuro, OLED e claro.
 
-Atalhos: Espaço toca/pausa, Ctrl+K busca, Alt+← volta.
+Atalhos: Espaço toca/pausa, Ctrl+K busca, Alt+← volta. Os globais ficam em Configurações, desligados por padrão.
 
 ## Como funciona
 

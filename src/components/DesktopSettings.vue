@@ -48,21 +48,21 @@ onUnmounted(() => {
   <section v-if="s" :key="refused" class="mb-4 rounded-app-lg bg-app-card p-5">
     <h2 class="mb-3 font-semibold text-app-text-strong">Windows</h2>
     <label class="flex items-start gap-3 py-1.5">
-      <input type="checkbox" class="mt-1" :checked="!s.quit_on_close" @change="save((n) => (n.quit_on_close = !n.quit_on_close))" />
+      <input type="checkbox" class="mt-1 accent-app-accent" :checked="!s.quit_on_close" @change="save((n) => (n.quit_on_close = !n.quit_on_close))" />
       <span>
         <span class="block text-app-text-strong">Continuar tocando ao fechar a janela</span>
         <span class="block text-sm text-app-text-muted">O Sintron fica na bandeja, perto do relógio. Para encerrar, clique nele com o botão direito e escolha Sair.</span>
       </span>
     </label>
     <label class="flex items-start gap-3 py-1.5">
-      <input type="checkbox" class="mt-1" :checked="s.autostart" @change="save((n) => (n.autostart = !n.autostart))" />
+      <input type="checkbox" class="mt-1 accent-app-accent" :checked="s.autostart" @change="save((n) => (n.autostart = !n.autostart))" />
       <span>
         <span class="block text-app-text-strong">Abrir com o Windows</span>
         <span class="block text-sm text-app-text-muted">Abre direto na bandeja, sem mostrar a janela.</span>
       </span>
     </label>
     <label class="flex items-start gap-3 py-1.5">
-      <input type="checkbox" class="mt-1" :checked="s.shortcuts.enabled" @change="save((n) => (n.shortcuts.enabled = !n.shortcuts.enabled))" />
+      <input type="checkbox" class="mt-1 accent-app-accent" :checked="s.shortcuts.enabled" @change="save((n) => (n.shortcuts.enabled = !n.shortcuts.enabled))" />
       <span>
         <span class="block text-app-text-strong">Atalhos globais</span>
         <span class="block text-sm text-app-text-muted">Funcionam em qualquer programa. As teclas de mídia do teclado já funcionam sem isto.</span>
