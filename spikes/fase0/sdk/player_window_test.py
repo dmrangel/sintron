@@ -18,6 +18,8 @@ import urllib.request
 from ctypes import wintypes as w
 from pathlib import Path
 
+from websockets.sync.client import connect
+
 EXE = Path(__file__).resolve().parents[3] / "src-tauri" / "target" / "release" / "sintron.exe"
 u = ctypes.WinDLL("user32")
 u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
@@ -57,6 +59,17 @@ def until(cond, limit):
     while not (r := cond()) and time.time() < end:
         time.sleep(0.2)
     return r
+
+
+def dsp_devices():
+    """Os dispositivos da config ativa do CamillaDSP, ou None se ele não está processando."""
+    try:
+        with connect("ws://127.0.0.1:12340", open_timeout=2) as s:
+            s.send('"GetConfigJson"')
+            cfg = json.loads(json.loads(s.recv(timeout=2))["GetConfigJson"]["value"])
+        return cfg and cfg["devices"]
+    except (OSError, TimeoutError, ValueError, KeyError, TypeError):
+        return None
 
 
 def spotify(method, path, body=None):
@@ -155,6 +168,9 @@ def main():
         ms = exposed(pid, 8)
         check("perfil novo: player nunca aparece", ms < 300, f"(à vista por até {ms} ms)")
         check("player pronto", wait_ready(1, 10) is not None)
+        # 23/12/2026: com "a padrão" (null), o som não voltava ao fone reconectado.
+        d = until(dsp_devices, 8)
+        check("o DSP roda com a saída definida pelo nome", bool(d and d["playback"]["device"]), d["playback"]["device"] if d else "(DSP sem config ativa)")
         h = next(h for h, t, *_ in windows(pid) if "Sintron player" in t)
         u.SetWindowPos(h, None, 200, 200, 600, 400, 0x0010)
         ms = exposed(pid, 4)
