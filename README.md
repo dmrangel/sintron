@@ -66,7 +66,8 @@ O áudio do Spotify é protegido e não chega ao código do app, por isso o cabo
 
 Com o cancelamento de eco ligado, o Parsec captura todas as saídas do computador, inclusive o cabo, por onde passa o som ainda
 sem equalização e em volume cheio. Para o convidado ouvir só o som equalizado, no computador que hospeda, em **Settings > Host**:
-desligue **Echo Cancelling** e escolha em **Audio** a mesma saída do Sintron. O convidado passa a ouvir tudo o que toca
+desligue **Echo Cancelling** e escolha em **Audio** a mesma saída do Sintron. A mudança só vale depois que
+**todos** os convidados saírem e entrarem de novo: enquanto houver um conectado, a captura antiga continua. O convidado passa a ouvir tudo o que toca
 nessa saída, inclusive a voz dele se vocês conversam pelo Discord.
 
 ## Limites
