@@ -123,6 +123,37 @@ fn tom_muda_a_nota_e_nao_o_volume() {
     }
 }
 
+/// 23/12/2026: com 432 Hz a música parecia dar aceleradas. Os pulos iam até 58 ms e caíam em cima das batidas
+/// (neste som, uma sumia e as outras mudavam de lugar em até 32 ms).
+#[test]
+fn afinacao_432_nao_mexe_nas_batidas() {
+    let beats: Vec<usize> = (0..110).map(|i| 24000 + i * 12000).collect();
+    let s = |f: f64, n: usize| (2.0 * PI * f * n as f64 / FS).sin();
+    let mut x: Vec<_> = (0..beats[109] + 24000).map(|n| [0.2 * s(41.2, n) + 0.08 * (s(220.0, n) + s(277.2, n) + s(329.6, n)); 2]).collect();
+    for b in &beats {
+        for k in 0..1500 {
+            let v = 0.6 * (-(k as f64) / 250.0).exp() * s(5000.0, k);
+            x[b + k] = x[b + k].map(|a| a + v);
+        }
+    }
+    let y = play(&x, &Effects { a432: true, ..Default::default() });
+    // Ataque: agudo forte depois de pelo menos 300 amostras de calma.
+    let (mut heard, mut last) = (vec![], 0);
+    for n in 2..y.len() {
+        if (y[n][0] - 2.0 * y[n - 1][0] + y[n - 2][0]).abs() > 0.08 {
+            if n - last > 300 {
+                heard.push(n);
+            }
+            last = n;
+        }
+    }
+    assert_eq!(heard.len(), beats.len(), "batida sumiu ou dobrou");
+    // O primeiro segundo é o efeito entrando.
+    let late: Vec<f64> = heard.iter().zip(&beats).skip(4).map(|(h, b)| (*h as f64 - *b as f64) / 48.0).collect();
+    let worst = late.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f64::max);
+    assert!(worst < 20.0, "batida fora de hora em {worst:.1} ms");
+}
+
 #[test]
 fn saturacao_deixa_o_som_baixo_em_paz() {
     for s in [Saturation::Triode, Saturation::Tape, Saturation::Transformer] {

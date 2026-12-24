@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { isLiked, toggleLike, type Song } from "../library";
+import { canLike, isLiked, toggleLike, type Song } from "../library";
 import Icon from "./Icon.vue";
 
 const props = defineProps<{ song: Song }>();
@@ -12,7 +12,7 @@ const label = computed(() =>
 
 <template>
   <button
-    v-if="liked !== undefined"
+    v-if="canLike(song)"
     class="hover:text-app-accent"
     :class="liked ? 'text-app-accent' : 'text-app-text-muted'"
     :title="label"
@@ -21,6 +21,6 @@ const label = computed(() =>
     @click.stop="toggleLike(song)"
     @dblclick.stop
   >
-    <Icon name="heart" :filled="liked" />
+    <Icon name="heart" :filled="!!liked" />
   </button>
 </template>

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, WaitForSingleObject};
 
 /// O que o usuário escolheu; a thread do som lê a cada pacote.
 pub type Shared = Arc<Mutex<Job>>;
@@ -33,6 +33,7 @@ impl Job {
 /// Termina sozinha quando o CamillaDSP fecha (a escrita falha).
 pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rate: u32, on_error: impl Fn(String) + Send + 'static) {
     std::thread::spawn(move || {
+        let _priority = Priority::audio();
         let mut work = Work { chain: Chain::new(rate as f64), limit: Limit::new(rate as f64), meter: Meter::new(rate as f64), real: Meter::new(rate as f64), job: Job::default(), shared: fx, bytes: vec![] };
         let mut last = String::new();
         loop {
@@ -93,6 +94,29 @@ impl Work {
     }
 }
 
+/// Prioridade de áudio do Windows (MMCSS), como o CamillaDSP usa: sem ela, um jogo ou uma compilação deixa esta thread sem vez.
+struct Priority(windows::Win32::Foundation::HANDLE);
+impl Priority {
+    fn audio() -> Option<Self> {
+        let mut task = 0;
+        unsafe { AvSetMmThreadCharacteristicsW(windows::core::w!("Pro Audio"), &mut task) }.ok().map(Self)
+    }
+}
+impl Drop for Priority {
+    fn drop(&mut self) {
+        let _ = unsafe { AvRevertMmThreadCharacteristics(self.0) };
+    }
+}
+
+/// Som que juntou enquanto a thread estava sem vez (mais de 40 ms): fica só o fim, 20 ms. A saída já tocou silêncio
+/// nesse tempo; entregar tudo encheria o CamillaDSP, que ficaria minutos tocando devagar e cortando.
+fn drop_late(samples: &mut Vec<f32>, rate: u32) {
+    let frames = samples.len() / 2;
+    if frames > rate as usize / 25 {
+        samples.drain(..(frames - rate as usize / 50) * 2);
+    }
+}
+
 /// Fecha o evento do Windows ao sair, com erro ou sem.
 struct Event(windows::Win32::Foundation::HANDLE);
 impl Drop for Event {
@@ -142,6 +166,7 @@ pub fn listen(device: &str, rate: u32, mut on: impl FnMut(&[f32]) -> bool) -> wi
                 }
                 input.ReleaseBuffer(frames)?;
             }
+            drop_late(&mut samples, rate);
             if samples.is_empty() {
                 // Cabo parado: silêncio no ritmo do relógio.
                 if fed.elapsed() < Duration::from_millis(50) {
@@ -175,6 +200,36 @@ mod tests {
     use serde_json::{json, Value};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// 23/12/2026: com o computador ocupado, 200 ms acumulados foram entregues de uma vez e o som cortou a cada ~12 s
+    /// por mais de 5 min (o CamillaDSP desacelerou para esvaziar a fila e passou do ponto).
+    #[test]
+    fn som_atrasado_e_descartado() {
+        let burst = |frames: usize| (0..frames * 2).map(|n| n as f32).collect::<Vec<_>>();
+        let mut late = burst(9600);
+        drop_late(&mut late, 48000);
+        assert_eq!(late, burst(9600)[(9600 - 960) * 2..], "fica o fim, com os canais no lugar");
+        for normal in [0, 480, 960, 1920] {
+            let mut x = burst(normal);
+            drop_late(&mut x, 48000);
+            assert_eq!(x, burst(normal), "pacote normal passa inteiro");
+        }
+    }
+
+    #[test]
+    fn thread_do_som_tem_prioridade() {
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        std::thread::spawn(|| {
+            let now = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            let before = now();
+            let p = Priority::audio().expect("o Windows negou a prioridade de áudio");
+            assert!(now() > before, "{before} → {}", now());
+            drop(p);
+            assert_eq!(now(), before);
+        })
+        .join()
+        .unwrap();
+    }
 
     fn play_tone(on: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
         std::thread::spawn(move || unsafe {

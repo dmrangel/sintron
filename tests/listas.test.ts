@@ -120,6 +120,18 @@ test("salvar aparece só em playlist de outra pessoa (remover a própria seria a
   expect(sent("lib_set_liked")).toEqual([{ uris: ["spotify:playlist:outra"], liked: true }]);
 });
 
+// 23/12/2026: a cota do perfil acabou e o coração sumiu das playlists da busca.
+test("sem o perfil dá para salvar playlist, mas nunca remover (pode ser própria)", async () => {
+  profile.value = null;
+  const w = mount(CardGrid, { props: { items: [playlist("outra")], savable: true } });
+  await vi.advanceTimersByTimeAsync(100);
+  await w.get("[aria-label='Salvar na biblioteca']").trigger("click");
+  await flushPromises();
+  await w.get("[aria-label='Remover da biblioteca']").trigger("click");
+  await flushPromises();
+  expect(sent("lib_set_liked")).toEqual([{ uris: ["spotify:playlist:outra"], liked: true }]);
+});
+
 // 23/12/2026: medido na prévia, a linha aparecia no lugar 1 e a lista a considerava no lugar 0.
 test("o lugar é o do centro da linha segurada, mesmo pega pela beirada", async () => {
   const w = mount(QueuePage, { attachTo: document.body });
