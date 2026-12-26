@@ -2,7 +2,7 @@
 import { computed, onUnmounted, reactive, watch } from "vue";
 import TrackList from "../components/TrackList.vue";
 import { attempt, lib, type Item } from "../library";
-import { player } from "../player";
+import { djPlaying, player } from "../player";
 import { applyOrder } from "../queue";
 
 const s = reactive({ current: null as Item | null, next: [] as Item[], loading: true, error: "" });
@@ -42,7 +42,7 @@ const loadSoon = () => {
 };
 watch(() => player.state?.track?.uri, loadSoon);
 
-const movable = computed(() => !!player.state?.active && !!player.state.track && s.next.length > 1);
+const movable = computed(() => !djPlaying() && !!player.state?.active && !!player.state.track && s.next.length > 1);
 let applyTimer = 0;
 function grab() {
   held = true;
@@ -98,6 +98,7 @@ onUnmounted(() => {
       <TrackList :items="[s.current]" />
     </template>
     <h2 class="mt-6 mb-2 font-semibold text-app-text-muted">A seguir</h2>
+    <p v-if="djPlaying()" class="mb-2 text-sm text-app-text-muted">O DJ escolhe a ordem. Para mudar a seleção, use o botão do DJ na barra de baixo.</p>
     <TrackList :items="s.next" :movable="movable" @grab="grab" @move="move" @drop="drop" />
     <p v-if="!s.next.length" class="text-sm text-app-text-muted">A fila está vazia.</p>
   </template>

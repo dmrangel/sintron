@@ -22,6 +22,8 @@ export interface PlayerState {
   duration: number;
   shuffle: boolean;
   repeat: 0 | 1 | 2;
+  /** De qual lista vem a música. */
+  context?: string | null;
   ts: number;
   track: Track | null;
   error?: string;
@@ -64,6 +66,7 @@ export const api = {
   logout: () => invoke<void>("logout"),
   playUri: (input: string) => invoke<string>("play_uri", { input }),
   transferHere: () => invoke<void>("transfer_here"),
+  openSpotifyApp: () => invoke<void>("open_spotify_app"),
   openLyrics: () => invoke<void>("open_lyrics"),
   pause: () => invoke<void>("pause"),
   resume: () => invoke<void>("resume"),
@@ -72,6 +75,10 @@ export const api = {
   seek: (positionMs: number) => invoke<void>("seek", { positionMs: Math.round(positionMs) }),
   setVolume: (percent: number) => invoke<void>("set_volume", { percent: Math.round(percent) }),
 };
+
+/** O DJ do Spotify é uma lista com este endereço, igual para todas as contas (testado em 26/12/2026). */
+export const DJ_URI = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+export const djPlaying = () => player.state?.context === DJ_URI;
 
 /** Posição agora, em ms: a página do SDK só informa a cada 1 s, o resto é interpolado. */
 export function positionAt(now = Date.now()) {

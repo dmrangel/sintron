@@ -147,6 +147,13 @@ pub fn open_lyrics() -> Result<(), String> {
     tauri_plugin_opener::open_url("https://open.spotify.com/lyrics", None::<&str>).map_err(|e| format!("não abri o navegador: {e}"))
 }
 
+/// Traz o aplicativo do Spotify para a frente, sem mudar o que toca: só ele tem o botão de pedir outra seleção ao DJ
+/// (a Web API e o SDK não têm, conferido em 26/12/2026).
+#[tauri::command]
+pub fn open_spotify_app() -> Result<(), String> {
+    tauri_plugin_opener::open_url("spotify:", None::<&str>).map_err(|e| format!("não abri o aplicativo do Spotify: {e}"))
+}
+
 #[tauri::command]
 pub async fn transfer_here(app: AppHandle) -> Result<(), String> {
     blocking(move || {

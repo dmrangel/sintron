@@ -35,6 +35,8 @@ function post(extra) {
     duration: s ? s.duration : 0,
     shuffle: !!(s && s.shuffle),
     repeat: s ? s.repeat_mode : 0, // 0 = não, 1 = contexto, 2 = faixa
+    // De qual lista vem a música: é assim que a tela reconhece o DJ.
+    context: (s && s.context && s.context.uri) || null,
     ts: Date.now(),
     track: t ? {
       uri: t.uri,
@@ -136,6 +138,8 @@ window.onSpotifyWebPlaybackSDKReady = () => {
   }
   player.addListener("autoplay_failed", () => log("autoplay_failed"));
   player.addListener("player_state_changed", (state) => {
+    const from = (x) => (x && x.context && x.context.uri) || "";
+    if (from(state) !== from(lastState)) log(`tocando de: ${from(state) || "nenhuma lista"}`);
     lastState = state;
     post();
   });

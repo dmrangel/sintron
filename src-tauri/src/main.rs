@@ -93,6 +93,7 @@ fn main() {
             commands::play_uri,
             commands::transfer_here,
             commands::open_lyrics,
+            commands::open_spotify_app,
             commands::pause,
             commands::resume,
             commands::next,

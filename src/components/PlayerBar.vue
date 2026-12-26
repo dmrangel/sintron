@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import { dsp, dspState } from "../dsp";
-import { back, checkLikes, go, lib, nav } from "../library";
-import { api, currentSong, fmtTime, player, positionAt, previous } from "../player";
+import { back, checkLikes, go, lib, nav, notify } from "../library";
+import { api, currentSong, djPlaying, fmtTime, player, positionAt, previous } from "../player";
 import { expanded } from "../visualizer";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
@@ -70,6 +70,13 @@ watch(() => st.value?.track?.uri, () => song.value && checkLikes([song.value], t
 const REPEAT = ["off", "context", "track"] as const;
 const nextRepeat = () => lib.setRepeat(REPEAT[((st.value?.repeat ?? 0) + 1) % 3]);
 
+// O DJ não aceita aleatório nem repetir. Pedir outra seleção só existe no aplicativo do Spotify; o som continua aqui.
+const dj = computed(djPlaying);
+async function askDj() {
+  await api.openSpotifyApp();
+  notify("No aplicativo do Spotify, clique no botão do DJ. O som continua no Sintron.");
+}
+
 async function run(fn: () => Promise<unknown>) {
   try {
     await fn();
@@ -104,7 +111,7 @@ function onSeekChange() {
     <!-- Controles e progresso -->
     <div class="flex flex-1 flex-col items-center gap-1">
       <div class="flex items-center gap-4">
-        <button v-if="!st?.external" :class="st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
+        <button v-if="!st?.external" :class="[st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong', { invisible: dj }]" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
           <Icon name="shuffle" />
         </button>
         <button class="hover:text-app-text-strong" title="Anterior" aria-label="Anterior" @click="run(previous)"><Icon name="prev" /></button>
@@ -117,7 +124,10 @@ function onSeekChange() {
           <Icon :name="st?.paused === false ? 'pause' : 'play'" />
         </button>
         <button class="hover:text-app-text-strong" title="Próxima" aria-label="Próxima" @click="run(api.next)"><Icon name="next" /></button>
-        <button v-if="!st?.external" class="relative" :class="st?.repeat ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" :title="['Repetir', 'Repetindo a lista', 'Repetindo a faixa'][st?.repeat ?? 0]" aria-label="Repetir" @click="run(nextRepeat)">
+        <button v-if="dj" class="text-app-accent hover:brightness-110" title="Pedir outra seleção ao DJ (abre o aplicativo do Spotify)" aria-label="Pedir ao DJ" @click="run(askDj)">
+          <Icon name="dj" />
+        </button>
+        <button v-else-if="!st?.external" class="relative" :class="st?.repeat ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong'" :title="['Repetir', 'Repetindo a lista', 'Repetindo a faixa'][st?.repeat ?? 0]" aria-label="Repetir" @click="run(nextRepeat)">
           <Icon name="repeat" /><span v-if="st?.repeat === 2" class="absolute -top-1 -right-1.5 text-[10px] font-bold">1</span>
         </button>
       </div>
