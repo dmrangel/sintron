@@ -78,7 +78,7 @@ test("dá para trocar um Client ID errado", async () => {
   expect(button("Usar com o aplicativo do Spotify")).toBeTruthy();
   await button("Trocar o Client ID")!.trigger("click");
   await w.get("input[placeholder^='Client ID']").setValue("a".repeat(32));
-  await button("Salvar")!.trigger("click");
+  await button("Entrar")!.trigger("click");
   await flushPromises();
   expect(invoke).toHaveBeenCalledWith("set_client_id", { clientId: "a".repeat(32) });
 });

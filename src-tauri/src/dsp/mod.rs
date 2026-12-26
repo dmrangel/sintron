@@ -51,6 +51,8 @@ pub struct Dsp {
     pub settings: Mutex<DspSettings>,
     /// Saída em uso e a taxa dela.
     output: Mutex<Option<(String, u32)>>,
+    /// Taxa do cabo. None = o VB-CABLE não está instalado: o som toca direto, sem o CamillaDSP.
+    cable: Mutex<Option<u32>>,
     proc: Mutex<Option<Managed>>,
     /// Efeitos em uso, lidos pela thread do som, e se ela já entrou no caminho (fx::stage).
     effects: fx::stage::Shared,
@@ -62,6 +64,8 @@ pub struct Dsp {
 #[derive(Debug, Clone, Serialize)]
 pub struct DspStatus {
     pub running: bool,
+    /// O VB-CABLE está instalado?
+    pub cable: bool,
     pub state: Option<String>,
     pub capture_rms: Option<Vec<f64>>,
     pub playback_rms: Option<Vec<f64>>,
@@ -101,18 +105,32 @@ impl Dsp {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        Self { settings: Mutex::new(settings), output: Mutex::new(None), proc: Mutex::new(None), effects: Default::default(), staged: AtomicBool::new(false), shutting_down: AtomicBool::new(false), last_error: Default::default() }
+        Self { settings: Mutex::new(settings), output: Mutex::new(None), cable: Mutex::new(None), proc: Mutex::new(None), effects: Default::default(), staged: AtomicBool::new(false), shutting_down: AtomicBool::new(false), last_error: Default::default() }
     }
 
     fn camilla_config(&self) -> Value {
         let s = self.settings.lock().unwrap();
         let mut devices = on_output(&s.devices, self.output.lock().unwrap().as_ref());
         devices.piped = self.staged.load(Ordering::SeqCst);
+        // Direto do cabo, o CamillaDSP só aceita a taxa dele, que numa instalação nova pode não ser 48000 Hz.
+        // Com os efeitos no caminho quem captura é o Sintron, e o Windows converte.
+        if let (false, Some(rate)) = (devices.piped, *self.cable.lock().unwrap()) {
+            devices.capture_samplerate = rate;
+        }
         preset::to_camilla(&s.preset, &devices, s.enabled)
     }
 
     pub fn current_output(&self) -> Option<String> {
         self.output.lock().unwrap().as_ref().map(|(n, _)| n.clone())
+    }
+
+    pub fn has_cable(&self) -> bool {
+        self.cable.lock().unwrap().is_some()
+    }
+
+    fn refresh_cable(&self) {
+        let name = self.settings.lock().unwrap().devices.capture_device.clone();
+        *self.cable.lock().unwrap() = output::rate_of(windows::Win32::Media::Audio::eCapture, &name);
     }
 
     /// Confere onde o som deve sair agora. Devolve true se mudou (fone que saiu ou voltou, outra padrão…).
@@ -208,9 +226,13 @@ impl Dsp {
     /// o arquivo de config já atualizado vale na próxima inicialização.
     pub fn apply(&self) -> Result<(), String> {
         self.save_settings()?;
-        if self.sync_effects() {
+        if self.has_cable() && self.sync_effects() {
             // A entrada do som muda: um processo novo começa com o caminho limpo.
             return self.spawn(true);
+        }
+        if !self.has_cable() {
+            // Guardado para quando houver cabo.
+            return Ok(());
         }
         self.write_config_file()?;
         let cfg = self.camilla_config().to_string();
@@ -239,6 +261,9 @@ impl Dsp {
             *self.effects.lock().unwrap() = job(&s);
         }
         self.save_settings()?;
+        if !self.has_cable() {
+            return Ok(());
+        }
         let r = self.ws(&[json!({ "SetVolume": extras::percent_to_db(percent) })])?;
         match r[0]["SetVolume"]["result"].as_str() {
             Some("Ok") => Ok(()),
@@ -248,7 +273,7 @@ impl Dsp {
 
     pub fn status(&self) -> DspStatus {
         let running = self.proc.lock().unwrap().as_mut().is_some_and(|p| p.running());
-        let mut st = DspStatus { running, state: None, capture_rms: None, playback_rms: None, clipped_samples: None, load: None, error: self.last_error.lock().unwrap().clone() };
+        let mut st = DspStatus { running, cable: self.has_cable(), state: None, capture_rms: None, playback_rms: None, clipped_samples: None, load: None, error: self.last_error.lock().unwrap().clone() };
         if !running {
             return st;
         }
@@ -317,6 +342,16 @@ pub fn start(app: AppHandle) {
                 return;
             }
             let running = dsp.proc.lock().unwrap().as_mut().is_some_and(|p| p.running());
+            if !running {
+                dsp.refresh_cable();
+                if !dsp.has_cable() {
+                    // Sem o cabo não há o que processar; assim que for instalado, começa.
+                    dsp.proc.lock().unwrap().take();
+                    *dsp.last_error.lock().unwrap() = None;
+                    std::thread::sleep(Duration::from_millis(1000));
+                    continue;
+                }
+            }
             let moved = dsp.refresh_output(!running);
             if moved {
                 let _ = app.emit("dsp-log", format!("som em: {}", dsp.current_output().unwrap_or_default()));
@@ -375,6 +410,18 @@ mod tests {
         assert_eq!((d["playback"]["device"].as_str(), d["samplerate"].as_u64(), d["capture_samplerate"].as_u64()), (Some("Fones BT"), Some(44100), Some(48000)));
     }
 
+    /// Numa instalação nova o cabo pode vir em 44100 Hz, e o CamillaDSP recusava abrir com 48000 fixo.
+    #[test]
+    fn config_segue_a_taxa_do_cabo() {
+        let dsp = Dsp::new();
+        *dsp.settings.lock().unwrap() = DspSettings::default();
+        let rate = || dsp.camilla_config()["devices"]["capture_samplerate"].as_u64();
+        *dsp.cable.lock().unwrap() = Some(44100);
+        assert_eq!(rate(), Some(44100));
+        dsp.staged.store(true, Ordering::SeqCst);
+        assert_eq!(rate(), Some(48000), "com os efeitos quem captura é o Sintron, sempre em 48000");
+    }
+
     /// O equalizador é o propósito do app: numa instalação nova ele já vem ligado.
     #[test]
     fn dsp_ligado_por_padrao() {
@@ -393,6 +440,7 @@ mod tests {
         let dsp = Dsp::new();
         dsp.settings.lock().unwrap().volume = 0.0;
         dsp.refresh_output(true);
+        dsp.refresh_cable();
         dsp.spawn(false).unwrap();
         let pid = || dsp.proc.lock().unwrap().as_ref().unwrap().child.id();
         let source = || {

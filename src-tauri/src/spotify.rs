@@ -13,6 +13,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,8 @@ pub struct Spotify {
     tokens: Mutex<Option<Tokens>>,
     /// Uma renovação por vez: duas simultâneas com o mesmo refresh token podem invalidar uma à outra.
     refreshing: Mutex<()>,
+    /// Conta as tentativas de login: uma nova encerra a que está esperando o navegador.
+    attempt: AtomicU32,
     /// Endpoints em espera depois de um 429: insistir antes da hora só piora (regra do Spotify).
     paused: Mutex<HashMap<String, Pause>>,
 }
@@ -45,6 +48,27 @@ struct Pause {
 /// Mensagem quando o refresh token venceu ou foi revogado (a UI volta para a tela de login).
 pub const SESSION_EXPIRED: &str = "sua sessão no Spotify expirou; entre de novo";
 
+/// O usuário começou outro login (trocou o Client ID, por exemplo).
+pub const LOGIN_REPLACED: &str = "login cancelado";
+
+/// O login anterior leva um instante para soltar a porta.
+fn listen(port: u16) -> Result<tiny_http::Server, String> {
+    let start = Instant::now();
+    loop {
+        match tiny_http::Server::http(("127.0.0.1", port)) {
+            Ok(s) => return Ok(s),
+            Err(_) if start.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("porta {port} ocupada por outro programa ({e})")),
+        }
+    }
+}
+
+/// Um Client ID (ou, sem dar para distinguir, um Client secret): 32 caracteres hexadecimais.
+pub fn client_id_in(text: &str) -> Option<String> {
+    let id = text.trim();
+    (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| id.to_owned())
+}
+
 fn random_b64(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     rand::thread_rng().fill_bytes(&mut buf);
@@ -57,6 +81,7 @@ impl Spotify {
             http: Client::builder().timeout(Duration::from_secs(20)).build().expect("cliente HTTP"),
             tokens: Mutex::new(config::load_tokens()),
             refreshing: Mutex::new(()),
+            attempt: AtomicU32::new(0),
             paused: Mutex::new(HashMap::new()),
         }
     }
@@ -127,17 +152,20 @@ impl Spotify {
         )
         .map_err(|e| e.to_string())?;
 
-        let server = tiny_http::Server::http(("127.0.0.1", REDIRECT_PORT))
-            .map_err(|e| format!("porta {REDIRECT_PORT} ocupada ({e}); feche outro login em andamento"))?;
+        let mine = self.attempt.fetch_add(1, Ordering::SeqCst) + 1;
+        let server = listen(REDIRECT_PORT)?;
         open_url(url.as_str())?;
 
         let deadline = std::time::Instant::now() + Duration::from_secs(300);
         let code = loop {
+            if self.attempt.load(Ordering::SeqCst) != mine {
+                return Err(LOGIN_REPLACED.into());
+            }
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return Err("login expirou (5 min sem resposta do navegador)".into());
             }
-            let Some(req) = server.recv_timeout(left).map_err(|e| e.to_string())? else { continue };
+            let Some(req) = server.recv_timeout(left.min(Duration::from_millis(200))).map_err(|e| e.to_string())? else { continue };
             let full = url::Url::parse(&format!("http://127.0.0.1{}", req.url())).map_err(|e| e.to_string())?;
             if full.path() != "/callback" {
                 let _ = req.respond(tiny_http::Response::empty(404));
@@ -307,7 +335,7 @@ fn valid(kind: &str, id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint, parse_uri, pause_text, units, Pause};
+    use super::*;
     use reqwest::Method;
     use std::time::{Duration, Instant};
 
@@ -347,5 +375,27 @@ mod tests {
         assert_eq!(parse_uri("https://example.com/track/abc"), None);
         assert_eq!(parse_uri("spotify:user:abc"), None);
         assert_eq!(parse_uri("bobagem"), None);
+    }
+
+    /// Com o Client ID errado o navegador mostra um erro e nunca volta: trocar e tentar de novo dava "porta ocupada" por 5 min.
+    #[test]
+    fn login_novo_encerra_o_que_esta_esperando() {
+        let s = Spotify::new();
+        std::thread::scope(|t| {
+            let first = t.spawn(|| s.login("errado", |_| Ok(())));
+            std::thread::sleep(Duration::from_millis(300));
+            // O segundo consegue a porta e é recusado aqui mesmo, sem ir à internet.
+            assert_eq!(s.login("certo", |_| Err("abriu".into())), Err("abriu".into()));
+            assert_eq!(first.join().unwrap(), Err(LOGIN_REPLACED.into()));
+        });
+    }
+
+    #[test]
+    fn reconhece_o_client_id_copiado() {
+        let id = "0123456789abcdef0123456789ABCDEF";
+        assert_eq!(client_id_in(&format!(" {id}\r\n")).as_deref(), Some(id));
+        for other in ["", "olá", "http://127.0.0.1:8888/callback", &id[1..], &format!("{id} {id}"), &"é".repeat(16)] {
+            assert_eq!(client_id_in(other), None, "{other}");
+        }
     }
 }

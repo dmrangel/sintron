@@ -1,4 +1,6 @@
-//! Leva o som do aplicativo do Spotify para o cabo e devolve depois (modo sem Premium, appmode.rs).
+//! Leva o som de um programa para o cabo e devolve depois: o Edge do player (player.rs) ou o aplicativo do
+//! Spotify (modo sem Premium, appmode.rs). O Windows guarda a escolha por executável (conferido em 26/12/2026):
+//! ela vale também para o Edge em que o usuário navega, que ficaria mudo com o Sintron fechado. Por isso o `restore`.
 //! É a mesma preferência "saída por aplicativo" do Mixer de volume. O Windows não documenta essa função; a
 //! interface foi conferida no EarTrumpet (github.com/File-New-Project/EarTrumpet, IAudioPolicyConfigFactory).
 
@@ -17,8 +19,14 @@ const VERSIONS: [GUID; 2] = [GUID::from_u128(0xab3d4648_e242_459f_b02f_541c70306
 const SET: usize = 25;
 const GET: usize = 26;
 
-/// O que o Spotify usava antes ("" = padrão do Windows). None = não mudamos nada.
-static BEFORE: Mutex<Option<HSTRING>> = Mutex::new(None);
+/// Quem é levado para o cabo.
+pub struct Route {
+    name: &'static str,
+    /// O que ele usava antes ("" = padrão do Windows). None = não mudamos nada.
+    before: Mutex<Option<HSTRING>>,
+}
+pub static SPOTIFY: Route = Route { name: "Spotify", before: Mutex::new(None) };
+pub static EDGE: Route = Route { name: "Edge", before: Mutex::new(None) };
 
 struct Policy(IInspectable);
 
@@ -61,12 +69,16 @@ impl Policy {
     }
 }
 
+pub fn has_cable() -> bool {
+    output::find(eRender, CABLE).is_ok()
+}
+
 fn cable() -> Result<HSTRING, String> {
-    let id = output::find(eRender, CABLE).and_then(|d| output::id(&d)).map_err(|_| "O VB-CABLE não está instalado. Baixe em vb-audio.com/Cable, instale e reinicie o computador.")?;
+    let id = output::find(eRender, CABLE).and_then(|d| output::id(&d)).map_err(|_| "O VB-CABLE não está instalado.")?;
     Ok(HSTRING::from(format!(r"\\?\SWD#MMDEVAPI#{id}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}")))
 }
 
-fn spotify_pids() -> Vec<u32> {
+pub fn spotify_pids() -> Vec<u32> {
     let mut pids = vec![];
     unsafe {
         let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return pids };
@@ -97,25 +109,28 @@ fn move_to(policy: &Policy, pids: &[u32], device: &HSTRING) -> Result<Option<HST
     Ok(before)
 }
 
-/// Garante o Spotify no cabo. Barato: pode ser chamado de tempos em tempos.
-pub fn to_cable() -> Result<(), String> {
-    let cable = cable()?;
-    let policy = Policy::open().map_err(|e| format!("O Windows não deixou mudar a saída do Spotify: {}", e.message()))?;
-    let old = move_to(&policy, &spotify_pids(), &cable).map_err(|e| format!("O Windows não deixou mudar a saída do Spotify: {e}"))?;
-    if let Some(old) = old {
-        BEFORE.lock().unwrap().get_or_insert(old);
+impl Route {
+    /// Garante o programa no cabo. Barato: pode ser chamado de tempos em tempos.
+    /// Ok(false) = ele ainda não abriu o áudio, e o Windows não o conhece.
+    pub fn to_cable(&self, pids: &[u32]) -> Result<bool, String> {
+        let cable = cable()?;
+        let fail = |e: String| format!("O Windows não deixou mudar a saída do {}: {e}", self.name);
+        let policy = Policy::open().map_err(|e| fail(e.message()))?;
+        if let Some(old) = move_to(&policy, pids, &cable).map_err(fail)? {
+            self.before.lock().unwrap().get_or_insert(old);
+        }
+        Ok(pids.iter().any(|p| policy.get(*p).is_ok_and(|now| now == cable)))
     }
-    Ok(())
-}
 
-/// Devolve o Spotify à saída de antes: sem o Sintron, o cabo é mudo.
-pub fn restore() {
-    let before = BEFORE.lock().unwrap().take().unwrap_or_default();
-    let (Ok(policy), Ok(cable)) = (Policy::open(), cable()) else { return };
-    for pid in spotify_pids() {
-        // Se o usuário já escolheu outra saída, fica a dele.
-        if policy.get(pid).is_ok_and(|now| now == cable) {
-            let _ = policy.set(pid, &before);
+    /// Devolve a saída de antes: sem o Sintron, o cabo é mudo.
+    pub fn restore(&self, pids: &[u32]) {
+        let before = self.before.lock().unwrap().take().unwrap_or_default();
+        let (Ok(policy), Ok(cable)) = (Policy::open(), cable()) else { return };
+        for pid in pids {
+            // Se o usuário já escolheu outra saída, fica a dele.
+            if policy.get(*pid).is_ok_and(|now| now == cable) {
+                let _ = policy.set(*pid, &before);
+            }
         }
     }
 }
@@ -165,6 +180,12 @@ mod tests {
         // Um som novo na saída "padrão" cai no cabo.
         let _moved = open();
         assert!(playing_on_cable(me[0]), "o som não foi para o cabo");
+
+        // Fechar o Sintron devolve a saída, mesmo se a escolha tiver sobrado de outra vez (ele travou, ou foi feita à mão).
+        let route = Route { name: "teste", before: Mutex::new(None) };
+        assert_eq!(route.to_cable(&me), Ok(true));
+        route.restore(&me);
+        assert_eq!(policy.get(me[0]).unwrap(), HSTRING::new(), "o programa ficaria mudo sem o Sintron");
 
         policy.set(me[0], &HSTRING::new()).unwrap();
         assert_eq!(policy.get(me[0]).unwrap(), HSTRING::new());

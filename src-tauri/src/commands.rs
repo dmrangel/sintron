@@ -38,13 +38,21 @@ pub fn app_status(state: State<'_, AppState>) -> Status {
 
 #[tauri::command]
 pub fn set_client_id(state: State<'_, AppState>, client_id: String) -> Result<(), String> {
-    let id = client_id.trim().to_owned();
-    if id.len() != 32 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Client ID inválido (são 32 caracteres hexadecimais)".into());
-    }
+    let id = spotify::client_id_in(&client_id).ok_or("Client ID inválido (são 32 letras e números, de 0 a 9 e de a a f)")?;
     let mut cfg = state.config.lock().unwrap();
     cfg.client_id = Some(id);
     config::save_config(&cfg)
+}
+
+/// O Client ID que o usuário acabou de copiar no painel do Spotify. Qualquer outro texto copiado não sai daqui.
+#[tauri::command]
+pub async fn copied_client_id() -> Result<Option<String>, String> {
+    blocking(|| Ok(crate::desktop::clipboard_text().and_then(|t| spotify::client_id_in(&t)))).await
+}
+
+#[tauri::command]
+pub fn open_spotify_dashboard() -> Result<(), String> {
+    tauri_plugin_opener::open_url("https://developer.spotify.com/dashboard/create", None::<&str>).map_err(|e| format!("não abri o navegador: {e}"))
 }
 
 /// Liga ou desliga o modo sem Premium. Só na tela de entrada, com a conta desconectada: o player nunca está aberto.
@@ -137,6 +145,13 @@ pub async fn play_uri(app: AppHandle, input: String) -> Result<String, String> {
 #[tauri::command]
 pub fn open_lyrics() -> Result<(), String> {
     tauri_plugin_opener::open_url("https://open.spotify.com/lyrics", None::<&str>).map_err(|e| format!("não abri o navegador: {e}"))
+}
+
+/// Traz o aplicativo do Spotify para a frente, sem mudar o que toca: só ele tem o botão de pedir outra seleção ao DJ
+/// (a Web API e o SDK não têm, conferido em 26/12/2026).
+#[tauri::command]
+pub fn open_spotify_app() -> Result<(), String> {
+    tauri_plugin_opener::open_url("spotify:", None::<&str>).map_err(|e| format!("não abri o aplicativo do Spotify: {e}"))
 }
 
 #[tauri::command]

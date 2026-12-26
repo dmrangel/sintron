@@ -119,7 +119,7 @@ async fn perform(app: &AppHandle, action: Action) -> Result<(), String> {
             return tauri::async_runtime::spawn_blocking(move || {
                 let dsp = &app.state::<AppState>().dsp;
                 let volume = (dsp.settings.lock().unwrap().volume + step).clamp(0.0, 100.0);
-                dsp.set_volume(volume)?;
+                crate::dsp_commands::set_volume(&app, volume)?;
                 let _ = app.emit("volume", volume);
                 Ok(())
             })
@@ -209,6 +209,28 @@ fn publish(m: &mut MediaControls, now: Option<&Now>, new_track: bool) -> Result<
 fn tooltip(now: Option<&Now>) -> String {
     let text = now.map_or("Sintron".into(), |n| format!("{}\n{}", n.name, n.artists));
     text.chars().take(120).collect()
+}
+
+/// Texto curto copiado (até 100 letras). Só é lido quando a tela de entrada pede.
+pub fn clipboard_text() -> Option<String> {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let data = GetClipboardData(CF_UNICODETEXT);
+        let text = if data.is_null() { std::ptr::null() } else { GlobalLock(data) as *const u16 };
+        let found = (!text.is_null()).then(|| {
+            let all = std::slice::from_raw_parts(text, (GlobalSize(data) / 2).min(101));
+            let len = all.iter().position(|c| *c == 0);
+            GlobalUnlock(data);
+            len.map(|n| String::from_utf16_lossy(&all[..n]))
+        });
+        CloseClipboard();
+        found.flatten()
+    }
 }
 
 pub fn show(app: &AppHandle) {

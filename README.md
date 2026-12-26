@@ -45,10 +45,10 @@ O áudio do Spotify é protegido e não chega ao código do app, por isso o cabo
 
 ## Para rodar
 
-1. Windows 10/11 com Microsoft Edge e o [VB-CABLE](https://vb-audio.com/Cable/) instalado, com "CABLE Input" e
-   "CABLE Output" em 48000 Hz.
-2. Um app no [painel de desenvolvedor do Spotify](https://developer.spotify.com/dashboard), com Web API, Web Playback
-   SDK e o redirect URI `http://127.0.0.1:8888/callback`. O Sintron pede o Client ID na primeira abertura.
+1. Windows 10/11 com Microsoft Edge. O equalizador precisa do [VB-CABLE](https://vb-audio.com/Cable/), da VB-Audio (gratuito,
+   mantido por doações): o Sintron baixa e abre o instalador. Sem ele a música toca, mas sem os efeitos.
+2. Um app no [painel de desenvolvedor do Spotify](https://developer.spotify.com/dashboard), com o redirect URI
+   `http://127.0.0.1:8888/callback`. Na primeira abertura o Sintron mostra o passo a passo e pega o Client ID copiado.
 3. O executável do [CamillaDSP 4.1.3](https://github.com/HEnquist/camilladsp/releases/tag/v4.1.3) em
    `src-tauri/binaries/camilladsp-x86_64-pc-windows-msvc.exe`.
 4. Rust (MSVC) e Node.js. Depois:
@@ -59,8 +59,9 @@ O áudio do Spotify é protegido e não chega ao código do app, por isso o cabo
    ```
 
    O programa sai em `src-tauri/target/release/sintron.exe`.
-5. Na primeira vez, com uma música tocando, mande a saída do **Microsoft Edge** para "CABLE Input" no Mixer de volume
-   do Windows. O app avisa quando isso falta.
+
+Enquanto o Sintron está aberto, o som de todo o **Microsoft Edge** passa pelo cabo e pelo equalizador, porque o Windows guarda a
+saída por programa. Ao fechar, ele volta para a saída padrão.
 
 ## Limites
 

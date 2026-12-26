@@ -1,7 +1,7 @@
 // Reordenar a fila. A Web API só adiciona no fim (conferido em 23/12/2026), então mandamos tocar de novo a
 // lista na ordem nova, a partir do ponto em que a música atual está.
 import { lib, type Item } from "./library";
-import { api, player, positionAt } from "./player";
+import { api, djPlaying, player, positionAt } from "./player";
 
 /** URIs da última lista que o app mandou tocar: a fila do Spotify só mostra as próximas. */
 let source: string[] = [];
@@ -21,6 +21,8 @@ export function newOrder(current: string, next: string[], from: string[], shuffl
 export async function applyOrder(next: Item[]) {
   const s = player.state;
   if (!s?.track || !s.active) throw "toque algo no Sintron antes de mover a fila";
+  // Mandar uma lista nova encerraria o DJ.
+  if (djPlaying()) throw "o DJ escolhe a ordem: não dá para mover a fila dele";
   const current = s.track.uri;
   const uris = newOrder(current, next.filter((i) => i.playable && i.uri !== current).map((i) => i.uri), source, s.shuffle);
   // Com o aleatório ligado o Spotify embaralharia a ordem escolhida.

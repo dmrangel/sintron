@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Ícone de volume que abre a lista de saídas de áudio.
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { dsp, type AudioOutputs } from "../dsp";
+import { dsp, dspState, type AudioOutputs } from "../dsp";
 import { attempt } from "../library";
 import Icon from "./Icon.vue";
 
@@ -65,9 +65,10 @@ const options = computed(() => {
     </button>
     <div v-if="opened" class="absolute right-0 bottom-10 z-20 w-80 rounded-app border border-app-border bg-app-card-raised p-1.5 shadow-lg" role="menu" aria-label="Saídas de áudio">
       <div class="px-3 py-2 text-xs font-semibold text-app-text-muted">Tocar em</div>
-      <p v-if="!data" class="px-3 py-2 text-sm text-app-text-muted">Procurando…</p>
+      <p v-if="dspState.cable === false" class="px-3 py-2 text-sm text-app-text-muted">Sem o VB-CABLE, o som sai na saída padrão do Windows. Instale em Equalizador para escolher outra aqui.</p>
+      <p v-else-if="!data" class="px-3 py-2 text-sm text-app-text-muted">Procurando…</p>
       <button
-        v-for="o in options"
+        v-for="o in dspState.cable === false ? [] : options"
         :key="o.name ?? ''"
         role="menuitemradio"
         :aria-checked="o.name === data!.chosen"

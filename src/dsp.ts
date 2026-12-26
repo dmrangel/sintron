@@ -160,6 +160,7 @@ export interface DspSettings {
 }
 
 export interface DspStatus {
+  cable?: boolean;
   running: boolean;
   state: string | null;
   capture_rms: number[] | null;
@@ -177,7 +178,8 @@ export interface AudioOutputs {
 }
 
 /** Comum à barra do player e à tela do equalizador. */
-export const dspState = reactive({ enabled: true, running: false, volume: 100 });
+/** `cable`: o VB-CABLE está instalado? null = ainda não se sabe. */
+export const dspState = reactive({ enabled: true, running: false, volume: 100, cable: null as boolean | null });
 
 export const dsp = {
   get: async () => {
@@ -195,6 +197,7 @@ export const dsp = {
     try {
       const s = await invoke<DspStatus>("dsp_status");
       dspState.running = s.running;
+      dspState.cable = s.cable ?? null;
       return s;
     } catch (e) {
       dspState.running = false;
@@ -211,4 +214,7 @@ export const dsp = {
   presetLoad: (name: string) => invoke<Preset>("preset_load", { name }),
   presetDelete: (name: string) => invoke<void>("preset_delete", { name }),
   openVolumeMixer: () => invoke<void>("open_volume_mixer"),
+  cableInstalled: async () => (dspState.cable = await invoke<boolean>("cable_installed")),
+  installCable: async () => (dspState.cable = await invoke<boolean>("install_cable")),
+  openCableSite: () => invoke<void>("open_cable_site"),
 };

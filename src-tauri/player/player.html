@@ -15,6 +15,7 @@
 // GET /token: access token (renovado pelo backend). POST /state: estado para a UI. POST /log: log.
 const DEVICE_NAME = "Sintron";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let volume = null, silence = null;
 let player = null, deviceId = null, lastState = null, reconnecting = false;
 
 function log(msg) {
@@ -34,6 +35,8 @@ function post(extra) {
     duration: s ? s.duration : 0,
     shuffle: !!(s && s.shuffle),
     repeat: s ? s.repeat_mode : 0, // 0 = não, 1 = contexto, 2 = faixa
+    // De qual lista vem a música: é assim que a tela reconhece o DJ.
+    context: (s && s.context && s.context.uri) || null,
     ts: Date.now(),
     track: t ? {
       uri: t.uri,
@@ -45,6 +48,37 @@ function post(extra) {
     ...extra,
   };
   fetch("/state", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
+}
+
+// O volume é o do CamillaDSP quando o som passa pelo cabo (aqui fica em 1); sem o cabo, é o do SDK.
+// A resposta só chega quando muda: "volume-noCabo".
+async function followVolume() {
+  for (;;) {
+    try {
+      const r = await fetch(`/volume?have=${volume ?? ""}`);
+      if (!r.ok) throw new Error(r.status);
+      const first = volume === null;
+      volume = await r.text();
+      if (player) player.setVolume(level()).catch(() => {});
+      if (volume.endsWith("-1")) silence?.close().catch(() => {}), (silence = null);
+      if (first) loadSdk();
+    } catch (e) {
+      await sleep(1000);
+    }
+  }
+}
+const level = () => parseFloat(volume);
+
+// O Windows só deixa mudar a saída de quem já abriu o áudio: abre um som mudo antes da primeira música.
+function openSilence() {
+  silence = new AudioContext();
+  const source = silence.createConstantSource();
+  const gain = silence.createGain();
+  gain.gain.value = 0;
+  source.connect(gain).connect(silence.destination);
+  source.start();
+  // Som aberto, mesmo mudo, impede o computador de suspender.
+  setTimeout(() => (silence?.close().catch(() => {}), (silence = null)), 15000);
 }
 
 async function getToken() {
@@ -80,12 +114,12 @@ window.onSpotifyWebPlaybackSDKReady = () => {
   player = new Spotify.Player({
     name: DEVICE_NAME,
     getOAuthToken: (cb) => getToken().then(cb).catch((e) => log(`sem token: ${e}`)),
-    volume: 1.0, // volume final fica no app (Web API agora; CamillaDSP na Fase 2)
+    volume: level(),
   });
   player.addListener("ready", ({ device_id }) => {
     deviceId = device_id;
-    // O volume do app é o do CamillaDSP; o SDK fica cheio (antes a barra mexia no volume do Spotify).
-    player.setVolume(1.0).catch(() => {});
+    // O Spotify guarda o volume da última vez.
+    player.setVolume(level()).catch(() => {});
     log(`ready: ${device_id}`);
     post();
   });
@@ -104,6 +138,8 @@ window.onSpotifyWebPlaybackSDKReady = () => {
   }
   player.addListener("autoplay_failed", () => log("autoplay_failed"));
   player.addListener("player_state_changed", (state) => {
+    const from = (x) => (x && x.context && x.context.uri) || "";
+    if (from(state) !== from(lastState)) log(`tocando de: ${from(state) || "nenhuma lista"}`);
     lastState = state;
     post();
   });
@@ -124,7 +160,8 @@ setInterval(async () => {
   if (st) { lastState = st; post(); }
 }, 1000);
 
-loadSdk();
+openSilence();
+followVolume(); // carrega o SDK depois de saber o volume
 </script>
 </body>
 </html>

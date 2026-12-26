@@ -84,8 +84,12 @@ mod win {
 
     /// Taxa do formato padrão da saída: em modo compartilhado o WASAPI só aceita essa.
     pub fn rate(wanted: &str) -> Option<u32> {
-        let (devices, _) = active().ok()?;
-        let d = devices.iter().find(|d| name(d).is_ok_and(|n| n == wanted))?;
+        rate_of(eRender, wanted)
+    }
+
+    /// Idem, de uma entrada ou saída.
+    pub fn rate_of(flow: EDataFlow, wanted: &str) -> Option<u32> {
+        let d = find(flow, wanted).ok()?;
         unsafe {
             let client: IAudioClient = d.Activate(CLSCTX_ALL, None).ok()?;
             let format = client.GetMixFormat().ok()?;
@@ -96,7 +100,7 @@ mod win {
     }
 }
 #[cfg(windows)]
-pub use win::{find, id, list, rate};
+pub use win::{find, id, list, rate, rate_of};
 
 #[cfg(test)]
 mod tests {

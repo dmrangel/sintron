@@ -2,7 +2,9 @@
 import { reactive } from "vue";
 import CardGrid from "../components/CardGrid.vue";
 import TrackList from "../components/TrackList.vue";
-import { cached, lib, type Item } from "../library";
+import Icon from "../components/Icon.vue";
+import { attempt, cached, lib, type Item } from "../library";
+import { api, DJ_URI } from "../player";
 
 const s = reactive({ recent: [] as Item[], tracks: [] as Item[], artists: [] as Item[], loading: true, error: "" });
 
@@ -18,9 +20,13 @@ async function load() {
   s.loading = false;
 }
 load();
+const startDj = () => attempt(() => api.playUri(DJ_URI), "Chamando o DJ");
 </script>
 
 <template>
+  <button class="mb-6 flex items-center gap-2 rounded-app bg-app-card px-4 py-2 font-semibold text-app-text-strong hover:bg-app-card-raised" title="Tocar o DJ do Spotify no Sintron" @click="startDj">
+    <Icon name="dj" class="text-app-accent" /> DJ do Spotify
+  </button>
   <p v-if="s.loading" class="text-sm text-app-text-muted">Carregando…</p>
   <p v-if="s.error" class="mb-4 text-sm text-app-danger">{{ s.error }}</p>
   <section v-if="s.artists.length" class="mb-8">
