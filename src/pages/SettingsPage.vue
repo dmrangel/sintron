@@ -5,12 +5,15 @@ import DesktopSettings from "../components/DesktopSettings.vue";
 import PlayerLog from "../components/PlayerLog.vue";
 import { attempt } from "../library";
 import { api, player } from "../player";
+import { setSource } from "../queue";
 import { setTheme, theme, THEMES } from "../theme";
 import { shown } from "../visualizer";
 
 const uri = ref("");
 async function playUri() {
-  if (await attempt(() => api.playUri(uri.value), "Tocando")) uri.value = "";
+  if (!(await attempt(() => api.playUri(uri.value), "Tocando"))) return;
+  uri.value = "";
+  setSource([]);
 }
 </script>
 

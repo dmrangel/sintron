@@ -351,11 +351,12 @@ fn device(app: &AppHandle) -> Result<String, String> {
 
 /// Toca um contexto (álbum/playlist/artista), opcionalmente a partir de uma faixa.
 #[tauri::command]
-pub async fn play_context(app: AppHandle, context: String, start: Option<String>) -> Result<(), String> {
+pub async fn play_context(app: AppHandle, context: String, start: Option<String>, position_ms: Option<u64>) -> Result<(), String> {
     let dev = device(&app)?;
     let mut body = json!({ "context_uri": context });
     if let Some(uri) = start {
         body["offset"] = json!({ "uri": uri });
+        body["position_ms"] = json!(position_ms.unwrap_or(0));
     }
     call(app, Method::PUT, "/me/player/play".into(), vec![("device_id", dev)], Some(body)).await.map(|_| ())
 }

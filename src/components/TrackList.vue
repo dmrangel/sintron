@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { attempt, checkLikes, go, isLiked, lib, markLiked, sameSong, songOf, type Item } from "../library";
 import { currentSong, fmtTime, player } from "../player";
-import { setSource } from "../queue";
+import { LIKED_ORIGIN, setSource } from "../queue";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
 
@@ -40,7 +40,8 @@ function play(i: number) {
   const rest = all.slice(Math.max(0, all.indexOf(t))).filter((x) => x.playable).map((x) => x.uri);
   attempt(async () => {
     await (props.context ? lib.playContext(props.context, t.uri) : lib.playTracks(rest.slice(0, 100)));
-    setSource(all.filter((x) => x.playable).map((x) => x.uri));
+    const songs = all.filter((x) => x.playable);
+    setSource(songs.map((x) => x.uri), songs, props.allLiked ? LIKED_ORIGIN : undefined);
   });
 }
 // Chave estável (a mesma música pode repetir): ao mover, a linha muda de lugar em vez de ser recriada.

@@ -7,8 +7,8 @@ import LikeButton from "../components/LikeButton.vue";
 import LoadMore from "../components/LoadMore.vue";
 import TrackList from "../components/TrackList.vue";
 import { attempt, canSave, checkLikes, go, lib, notify, songOf, useFilter, usePaged, type CollectionRoute, type Item } from "../library";
-import { setSource } from "../queue";
-import { playSmart } from "../smart";
+import { LIKED_ORIGIN, setSource } from "../queue";
+import { contextOrigin, playSmart } from "../smart";
 
 const props = defineProps<{ route: CollectionRoute }>();
 const r = props.route;
@@ -32,20 +32,17 @@ function playAll() {
   const uris = s.items.filter((t) => t.playable).map((t) => t.uri);
   attempt(async () => {
     await (context.value ? lib.playContext(context.value) : lib.playTracks(uris.slice(0, 100)));
-    setSource(uris);
+    setSource(uris, s.items, r.name === "liked" ? LIKED_ORIGIN : undefined);
   });
 }
 
 // Num álbum é quase sempre um artista só: não há o que espaçar.
 const mixing = ref(false);
 async function smart() {
-  if (mixing.value || r.name === "album") return;
+  const origin = r.name === "liked" ? LIKED_ORIGIN : contextOrigin(context.value);
+  if (mixing.value || !origin) return;
   mixing.value = true;
-  const from =
-    r.name === "playlist"
-      ? { key: `playlist:${r.item.id}`, size: 100, total: s.total, load: (o: number) => lib.playlistItems(r.item.id, o), mixLiked: true }
-      : { key: "liked", size: 50, total: s.total, load: lib.liked, mixLiked: false };
-  await attempt(async () => notify(`Aleatório inteligente: ${await playSmart(from)}`));
+  await attempt(async () => notify(`Aleatório inteligente: ${await playSmart(origin, [...s.items])}`));
   mixing.value = false;
 }
 

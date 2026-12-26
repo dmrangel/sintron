@@ -52,7 +52,8 @@ export const lib = {
   queue: () => invoke<{ current: Item | null; next: Item[] }>("lib_queue"),
   areLiked: (uris: string[]) => invoke<boolean[]>("lib_are_liked", { uris }),
   setLiked: (uris: string[], liked: boolean) => invoke<void>("lib_set_liked", { uris, liked }),
-  playContext: (context: string, start?: string) => invoke<void>("play_context", { context, start: start ?? null }),
+  playContext: (context: string, start?: string, positionMs?: number) =>
+    invoke<void>("play_context", { context, start: start ?? null, positionMs: positionMs && Math.round(positionMs) }),
   playTracks: (uris: string[], positionMs = 0) => invoke<void>("play_tracks", { uris, positionMs: Math.round(positionMs) }),
   queueAdd: (uri: string) => invoke<void>("queue_add", { uri }),
   setShuffle: (on: boolean) => invoke<void>("set_shuffle", { on }),

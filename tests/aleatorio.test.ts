@@ -7,9 +7,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 import { forget, songOf, toast, type Item } from "../src/library";
+import PlayerBar from "../src/components/PlayerBar.vue";
 import CollectionPage from "../src/pages/CollectionPage.vue";
 import { player } from "../src/player";
-import { smartOrder, spread } from "../src/smart";
+import { DJ_URI } from "../src/player";
+import { LIKED_ORIGIN, setSource } from "../src/queue";
+import { smartOn, smartOrder, spread } from "../src/smart";
 
 const track = (n: number | string, artist = `Artista ${n}`, more: Partial<Item> = {}): Item => ({
   kind: "track", id: `${n}`, uri: `spotify:track:${n}`, name: `Faixa ${n}`, subtitle: artist, image: null, duration_ms: 1000,
@@ -78,11 +81,14 @@ beforeEach(() => {
     }
     if (cmd === "lib_recent") throw "sem permissão";
     if (cmd === "lib_are_liked") return a.uris.map(() => false);
-    if (cmd === "lib_liked") return { items: [], total: 0, next: null };
+    if (cmd === "lib_liked") return { items: range(30).map((n) => track(n, `A${n % 5}`)), total: 30, next: null };
+    if (cmd === "lib_queue") return { current: track(1), next: [2, 3, 4, 5].map((n) => track(n)) };
+    if (cmd === "dsp_get") return { volume: 50, enabled: true, preset: null };
+    if (cmd === "dsp_status") return { running: true };
   });
 });
 const open = async () => {
-  const w = mount(CollectionPage, { props: { route: { name: "playlist", item: { ...track("pl"), kind: "playlist", id: "pl" } } } });
+  const w = mount(CollectionPage, { props: { route: { name: "playlist", item: { ...track("pl"), kind: "playlist", uri: "spotify:playlist:pl" } } } });
   await flushPromises();
   return w;
 };
@@ -100,7 +106,8 @@ test("lista enorme: lê no máximo 5 páginas e desliga o aleatório do Spotify 
   const order = invoke.mock.calls.map((c) => c[0]).filter((c) => c === "set_shuffle" || c === "play_tracks");
   expect(order).toEqual(["set_shuffle", "play_tracks"]);
   expect(sent("play_tracks")[0].uris.length).toBe(100);
-  expect(toast.value).toEqual({ text: "Aleatório inteligente: 100 músicas", error: false });
+  // Se a página sorteada não tiver as curtidas, algumas entram na mistura.
+  expect(toast.value?.text).toMatch(/^Aleatório inteligente: 100 músicas(, \d+ das suas curtidas)?$/);
   w.unmount();
 });
 
@@ -115,5 +122,82 @@ test("sem cota para ler a lista, avisa e não toca nada", async () => {
   expect(sent("play_tracks")).toEqual([]);
   expect(toast.value).toEqual({ text: "limite do Spotify", error: true });
   expect(w.text()).toContain("Aleatório inteligente");
+  w.unmount();
+});
+
+// 26/12/2026: o usuário quis ligar a qualquer momento, sem abrir a lista.
+const PLAYLIST = "spotify:playlist:pl";
+const playing = (n: number, more = {}) => {
+  player.state = state({ track: { uri: `spotify:track:${n}`, name: `Faixa ${n}`, artists: `A${n % 9}`, album: null, image: null }, position: 500, paused: true, ...more });
+};
+const bar = async () => {
+  setSource([]);
+  const w = mount(PlayerBar);
+  await flushPromises();
+  invoke.mockClear();
+  const click = async () => {
+    await w.get("[aria-label^=Aleatório]").trigger("click");
+    await flushPromises();
+  };
+  return { w, click };
+};
+
+test("barra: desligado, aleatório, inteligente e desligado, sem trocar a música nem despausar", async () => {
+  const { w, click } = await bar();
+  playing(1, { context: PLAYLIST, shuffle: false });
+  await click();
+  expect(sent("set_shuffle")).toEqual([{ on: true }]);
+  playing(1, { context: PLAYLIST });
+  await click();
+  const [{ uris, positionMs }] = sent("play_tracks");
+  expect([uris[0], uris.length, new Set(uris).size, positionMs]).toEqual(["spotify:track:1", 100, 100, 500]);
+  expect(sent("pause").length).toBe(1);
+  // A lista mandada pelo Sintron não tem endereço.
+  playing(1, { shuffle: false, context: null });
+  await flushPromises();
+  expect(w.find("[aria-label='Aleatório inteligente ligado']").exists()).toBe(true);
+  // Uma das curtidas misturadas não está na playlist: não há de onde seguir.
+  playing(99999, { shuffle: false, context: null });
+  await click();
+  expect(String(w.emitted("error")![0])).toContain("veio das suas curtidas");
+  expect(smartOn.value).toBe(true);
+  // As curtidas do teste vão de 0 a 29.
+  const other = uris.map((u: string) => Number(u.split(":")[2])).find((n: number) => n >= 30);
+  playing(other, { shuffle: false, context: null });
+  await click();
+  expect(sent("play_context")).toEqual([{ context: PLAYLIST, start: `spotify:track:${other}`, positionMs: 500 }]);
+  expect(smartOn.value).toBe(false);
+  w.unmount();
+});
+
+test("curtidas: desligar volta à ordem da lista a partir da música atual", async () => {
+  const { w, click } = await bar();
+  const items = range(30).map((n) => track(n, `A${n % 5}`));
+  setSource(items.map((t) => t.uri), items, LIKED_ORIGIN);
+  const now = { track: { uri: "spotify:track:27", name: "Faixa 27", artists: "A2", album: null, image: null }, context: null };
+  playing(27, now);
+  await click();
+  expect(sent("play_tracks")[0].uris.length).toBe(30);
+  playing(27, { ...now, shuffle: false });
+  await click();
+  expect(sent("play_tracks")[1].uris).toEqual([27, 28, 29].map((n) => `spotify:track:${n}`));
+  w.unmount();
+});
+
+test("playlist que o Spotify não deixa ler: mistura a fila; o DJ não tem o botão", async () => {
+  const { w, click } = await bar();
+  const usual = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (cmd: string, a: never) => {
+    if (cmd === "lib_playlist_items") throw "404";
+    return usual(cmd, a);
+  });
+  playing(1, { context: "spotify:playlist:37i9editorial" });
+  await click();
+  expect([...sent("play_tracks")[0].uris].sort()).toEqual([1, 2, 3, 4, 5].map((n) => `spotify:track:${n}`));
+  player.state = state({ context: PLAYLIST });
+  expect(smartOn.value).toBe(false);
+  player.state = state({ context: DJ_URI });
+  await flushPromises();
+  expect(w.get("[aria-label^=Aleatório]").classes()).toContain("invisible");
   w.unmount();
 });
