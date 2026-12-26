@@ -1,6 +1,7 @@
 // Navegação e biblioteca (espelha src-tauri/src/library.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { computed, reactive, ref, shallowReactive, watch } from "vue";
+import { report } from "./report";
 import { clearCopies, copyInstead, copyNotice, removeFromCopies, saveCopy } from "./copies";
 
 export interface Ref {
@@ -319,6 +320,7 @@ export const toast = ref<{ text: string; error: boolean } | null>(null);
 let toastTimer = 0;
 export function notify(text: string, error = false) {
   toast.value = { text, error };
+  if (error) report(`aviso: ${text}`);
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (toast.value = null), error ? 7000 : 2500);
 }

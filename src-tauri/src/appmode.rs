@@ -5,6 +5,7 @@
 use crate::{desktop, route, AppState};
 use base64::Engine;
 use serde_json::{json, Value};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Media::Control::{
@@ -33,10 +34,26 @@ fn unix_ms(ticks: i64) -> i64 {
     ticks / 10_000 - 11_644_473_600_000
 }
 
+/// A capa atual e o número dela. A tela a pede uma vez por música: mandada junto do estado, a cada atualização, a
+/// memória da tela só crescia, até travar depois de horas (medido em 26/12/2026: 900 MB com 2700 envios de 200 KB).
+static COVER: Mutex<(u64, String)> = Mutex::new((0, String::new()));
+
+fn keep_cover(image: String) -> u64 {
+    let mut c = COVER.lock().unwrap();
+    *c = (c.0 + 1, image);
+    c.0
+}
+
+#[tauri::command]
+pub async fn app_cover(id: u64) -> Option<String> {
+    let c = COVER.lock().unwrap();
+    (c.0 == id).then(|| c.1.clone())
+}
+
 struct Seen {
     state: Value,
     key: String,
-    image: Option<String>,
+    cover: Option<u64>,
     /// Quantas leituras desde a troca de faixa: a capa chega depois do nome.
     age: u32,
 }
@@ -54,8 +71,8 @@ fn cover(s: &Session) -> windows::core::Result<String> {
 }
 
 /// Mesmo formato que a página do SDK manda (PlayerState em player.ts).
-fn state(track: Option<(String, String, String, Option<String>)>, paused: bool, position: i64, duration: i64, ts: i64, open: bool) -> Value {
-    let track = track.filter(|t| !t.0.is_empty()).map(|(name, artists, album, image)| json!({ "uri": format!("app:{name}|{artists}"), "name": name, "artists": artists, "album": album, "image": image }));
+fn state(track: Option<(String, String, String, Option<u64>)>, paused: bool, position: i64, duration: i64, ts: i64, open: bool) -> Value {
+    let track = track.filter(|t| !t.0.is_empty()).map(|(name, artists, album, cover)| json!({ "uri": format!("app:{name}|{artists}"), "name": name, "artists": artists, "album": album, "image": null, "cover": cover }));
     json!({ "device_id": null, "ready": open, "active": open, "paused": paused, "position": position.max(0), "duration": duration.max(0),
         "ts": ts, "shuffle": false, "repeat": 0, "track": track, "external": true })
 }
@@ -66,22 +83,22 @@ fn read(seen: &mut Seen) -> windows::core::Result<Value> {
     let (name, artists, album) = (p.Title()?.to_string(), p.Artist()?.to_string(), p.AlbumTitle()?.to_string());
     let key = format!("{name}|{artists}");
     if key != seen.key {
-        (seen.key, seen.image, seen.age) = (key, None, 0);
+        (seen.key, seen.cover, seen.age) = (key, None, 0);
     }
     seen.age = seen.age.saturating_add(1);
     if matches!(seen.age, 2 | 6) {
-        seen.image = cover(&s).ok();
+        seen.cover = cover(&s).ok().map(keep_cover);
     }
     let t = s.GetTimelineProperties()?;
     let paused = s.GetPlaybackInfo()?.PlaybackStatus()? != Playback::Playing;
     let ms = |d: windows::Foundation::TimeSpan| d.Duration / 10_000;
-    Ok(state(Some((name, artists, album, seen.image.clone())), paused, ms(t.Position()?), ms(t.EndTime()?), unix_ms(t.LastUpdatedTime()?.UniversalTime), true))
+    Ok(state(Some((name, artists, album, seen.cover)), paused, ms(t.Position()?), ms(t.EndTime()?), unix_ms(t.LastUpdatedTime()?.UniversalTime), true))
 }
 
 /// Acompanha o aplicativo enquanto o modo estiver ligado.
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
-        let fresh = || Seen { state: Value::Null, key: String::new(), image: None, age: 0 };
+        let fresh = || Seen { state: Value::Null, key: String::new(), cover: None, age: 0 };
         let mut seen = fresh();
         // Contador de leituras enquanto o modo está ligado; None = desligado.
         let mut ticks: Option<u32> = None;
@@ -153,18 +170,25 @@ mod tests {
         assert_eq!((v["track"]["name"].as_str(), v["paused"].as_bool()), (Some("Halo"), Some(false)));
     }
 
+    /// 26/12/2026: "após 2 horas ou mais de uso, o aplicativo trava".
+    #[test]
+    fn estado_nao_leva_a_capa() {
+        let id = keep_cover("data:image/jpeg;base64,".to_owned() + &"A".repeat(200_000));
+        let v = state(Some(("Halo".into(), "Beyoncé".into(), String::new(), Some(id))), false, 5, 10, 1, true);
+        assert!(v.to_string().len() < 1000);
+        assert_eq!(v["track"]["cover"].as_u64(), Some(id));
+        assert!(tauri::async_runtime::block_on(app_cover(id)).is_some_and(|c| c.len() > 200_000));
+        assert_eq!(tauri::async_runtime::block_on(app_cover(id + 1)), None);
+    }
+
     /// Só lê o que o Spotify aberto mostra: cargo test spotify_aberto -- --ignored --nocapture
     #[test]
     #[ignore]
     fn spotify_aberto() {
-        let mut seen = Seen { state: Value::Null, key: String::new(), image: None, age: 1 };
-        let mut v = read(&mut seen).unwrap();
-        let cover = v["track"]["image"].as_str().map(str::len);
-        if cover.is_some() {
-            v["track"]["image"] = json!("…");
-        }
+        let mut seen = Seen { state: Value::Null, key: String::new(), cover: None, age: 1 };
+        let v = read(&mut seen).unwrap();
         seen.age = 1;
         read(&mut seen).unwrap();
-        eprintln!("{v}\ncapa: {:?} letras", seen.image.map(|i| i.len()));
+        eprintln!("{v}\ncapa: {:?} letras", seen.cover.map(|_| COVER.lock().unwrap().1.len()));
     }
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { CROSSFEED_PRESETS, dsp, type Preset, type RaceInfo, type Space } from "../dsp";
+import { CROSSFEED_PRESETS, dsp, OLD_RACE, RACE_PRESETS, sameRace, type Preset, type RaceInfo, type Space } from "../dsp";
 
 const props = defineProps<{ preset: Preset }>();
 const emit = defineEmits<{ apply: [] }>();
@@ -15,6 +15,11 @@ function setMode(m: Mode) {
   props.preset.crossfeed.enabled = m === "crossfeed";
   props.preset.ambiophonics.enabled = m === "race";
   props.preset.effects.space = m === "crossfeed" || m === "race" ? "off" : m;
+  if (m === "race" && sameRace(props.preset.ambiophonics, OLD_RACE)) return useRacePreset(RACE_PRESETS[1]);
+  emit("apply");
+}
+function useRacePreset({ delay_us, attenuation_db, low_hz, high_hz }: (typeof RACE_PRESETS)[number]) {
+  Object.assign(props.preset.ambiophonics, { delay_us, attenuation_db, low_hz, high_hz });
   emit("apply");
 }
 
@@ -114,13 +119,24 @@ const ABOUT: Partial<Record<Mode, string>> = {
     <!-- R.A.C.E. -->
     <div v-if="mode === 'race'" class="flex flex-col gap-3 text-sm">
       <p class="text-app-text-muted">
-        Cancelamento de crosstalk para <b>caixas de som</b> próximas, com o ouvinte centralizado (não serve para fones).
-        Calibração: toque algo só no canal esquerdo e ajuste o menor atraso e a maior atenuação que deixam o som
-        totalmente à esquerda.
+        Faz o som passar da largura das <b>caixas de som</b>. Fique no meio delas, à mesma distância das duas. Não serve para fones.
       </p>
+      <div role="group" aria-label="Suas caixas" class="grid grid-cols-3 gap-2">
+        <button
+          v-for="p in RACE_PRESETS"
+          :key="p.label"
+          class="rounded-app p-3 text-left"
+          :class="sameRace(preset.ambiophonics, p) ? 'bg-app-accent-soft text-app-accent' : 'bg-app-card-raised text-app-text-strong'"
+          :aria-pressed="sameRace(preset.ambiophonics, p)"
+          @click="useRacePreset(p)"
+        >
+          <span class="block text-base font-semibold">{{ p.label }}</span>
+          <span class="block text-xs text-app-text-muted">{{ p.hint }}</span>
+        </button>
+      </div>
       <label class="flex items-center gap-3">
         <span class="w-32">Atraso</span>
-        <input v-model.number="preset.ambiophonics.delay_us" type="range" min="40" max="140" step="10" class="flex-1 accent-[var(--app-accent)]" @input="emit('apply')" />
+        <input v-model.number="preset.ambiophonics.delay_us" type="range" min="40" max="300" step="5" class="flex-1 accent-[var(--app-accent)]" @input="emit('apply')" />
         <span class="w-36 text-right tabular-nums">
           {{ preset.ambiophonics.delay_us }} µs
           <span class="text-app-text-muted">→ {{ race?.delay_us.toFixed(1) ?? "?" }}</span>
@@ -143,7 +159,7 @@ const ABOUT: Partial<Record<Mode, string>> = {
       </label>
       <p v-if="race" class="text-xs text-app-text-muted">
         Aplicado: atraso de {{ race.delay_samples }} amostras ({{ race.delay_us.toFixed(1) }} µs a 48 kHz),
-        compensação de ganho {{ race.gain_db.toFixed(1) }} dB.
+        compensação de ganho {{ race.gain_db.toFixed(1) }} dB. Para acertar de ouvido: com som só na esquerda, procure o atraso em que ele parece vir mais de lado.
       </p>
     </div>
   </section>

@@ -206,6 +206,37 @@ mod tests {
         assert!(first_cross >= d && cross[first_cross] < 0.0);
     }
 
+    /// Quanto (dB) um som só da esquerda chega mais forte ao ouvido esquerdo, com as caixas a `angle` graus do centro.
+    /// Modelo simples: atraso de Woodworth e uma sombra da cabeça que cresce com a frequência e o ângulo.
+    fn separation(a: Option<&Ambiophonics>, angle: f64) -> f64 {
+        let fs = 48000.0;
+        let (same, cross) = a.map_or((vec![1.0], vec![0.0]), |a| { let (s, c, _) = race_impulse(a, fs); (s, c) });
+        let t = angle.to_radians();
+        let far = 0.0875 / 343.0 * (t + t.sin());
+        let level = |f: f64| {
+            let w = 2.0 * PI * f;
+            let sum = |h: &[f64], late: f64| h.iter().enumerate().fold((0.0, 0.0), |(re, im), (n, v)| { let p = w * (n as f64 / fs + late); (re + v * p.cos(), im - v * p.sin()) });
+            let shade = db_to_lin(-(0.5 + angle / 30.0 * 8.0 * (f / 5000.0).powf(0.7).min(1.0)));
+            let ear = |near: &[f64], other: &[f64]| { let (a, b) = (sum(near, 0.0), sum(other, far)); (a.0 + shade * b.0).hypot(a.1 + shade * b.1) };
+            20.0 * (ear(&same, &cross) / ear(&cross, &same)).log10()
+        };
+        (0..40).map(|i| level(300.0 * 15f64.powf(i as f64 / 39.0))).sum::<f64>() / 40.0
+    }
+
+    /// 26/12/2026: "nem parece que funciona". Com 70 µs e caixas comuns o R.A.C.E. separava menos que o som original.
+    /// Os valores são os de RACE_PRESETS (src/dsp.ts).
+    #[test]
+    fn race_separa_os_lados_em_cada_preset() {
+        let set = |delay_us, attenuation_db, high_hz| Ambiophonics { enabled: true, delay_us, attenuation_db, low_hz: 150.0, high_hz };
+        for (a, angle) in [(set(85.0, 3.0, 7000.0), 13.0), (set(145.0, 3.0, 5000.0), 20.5), (set(220.0, 4.0, 5000.0), 29.0)] {
+            let (with, without) = (separation(Some(&a), angle), separation(None, angle));
+            eprintln!("{angle}°: {without:.1} → {with:.1} dB");
+            assert!(with > without + 8.0, "{angle}°: {without:.1} → {with:.1} dB");
+        }
+        let old = Ambiophonics { enabled: true, ..Default::default() };
+        assert!(separation(Some(&old), 29.0) < separation(None, 29.0));
+    }
+
     #[test]
     fn crossfeed_ganhos_normalizados() {
         let s = crossfeed(&Crossfeed { enabled: true, cutoff_hz: 700.0, level_db: 4.5 });

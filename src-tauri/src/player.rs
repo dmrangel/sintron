@@ -316,9 +316,15 @@ pub fn stop_edge(app: &AppHandle) {
 pub fn log_line(app: &AppHandle, msg: &str) {
     let dir = config::local_dir();
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("player.log")) {
+    let file = dir.join("player.log");
+    // Cresceu demais: recomeça (o histórico está no registro, logbook.rs).
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::remove_file(&file);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
         let _ = writeln!(f, "[{}] {msg}", config::now_secs());
     }
+    crate::logbook::write("player", msg);
     let _ = app.emit("player-log", msg);
 }
 

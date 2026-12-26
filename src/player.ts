@@ -11,6 +11,8 @@ export interface Track {
   artists: string;
   album: string | null;
   image: string | null;
+  /** Modo sem Premium: número da capa, que é pedida à parte, uma vez por música. */
+  cover?: number | null;
 }
 
 export interface PlayerState {
@@ -44,9 +46,25 @@ export interface Status {
 
 export const player = reactive<{ state: PlayerState | null; logs: { at: number; text: string }[] }>({ state: null, logs: [] });
 
+let cover = { id: 0, image: null as string | null };
+/** A capa mandada junto de cada estado enchia a memória da tela até travar (26/12/2026). */
+function withCover(s: PlayerState): PlayerState {
+  const id = s.track?.cover;
+  if (!s.track || !id) return s;
+  if (id !== cover.id) {
+    const mine: typeof cover = { id, image: null };
+    cover = mine;
+    api.appCover(id).then((image) => {
+      mine.image = image;
+      if (player.state?.track?.cover === id) player.state.track.image = image;
+    }, () => {});
+  }
+  return { ...s, track: { ...s.track, image: cover.image } };
+}
+
 export function startListening() {
   listen<PlayerState>("player-state", (e) => {
-    player.state = e.payload;
+    player.state = withCover(e.payload);
   });
   listen<string>("player-log", (e) => {
     player.logs = [...player.logs.slice(-99), { at: Date.now(), text: e.payload }];
@@ -66,6 +84,8 @@ export const api = {
   logout: () => invoke<void>("logout"),
   playUri: (input: string) => invoke<string>("play_uri", { input }),
   transferHere: () => invoke<void>("transfer_here"),
+  appCover: (id: number) => invoke<string | null>("app_cover", { id }),
+  openLog: () => invoke<void>("open_log"),
   openSpotifyApp: () => invoke<void>("open_spotify_app"),
   openLyrics: () => invoke<void>("open_lyrics"),
   pause: () => invoke<void>("pause"),
