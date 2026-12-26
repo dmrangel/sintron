@@ -143,7 +143,7 @@ function onSeekChange() {
       <button
         class="mr-1 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold hover:brightness-110"
         :class="[dspActive ? 'bg-app-accent text-app-on-accent' : 'bg-app-card text-app-text-muted', { 'ring-2 ring-app-accent ring-offset-2 ring-offset-app-panel': onEq }]"
-        :title="dspActive ? 'Equalizador: DSP ativo' : dspState.enabled ? 'Equalizador: o DSP não está rodando' : 'Equalizador: DSP desligado'"
+        :title="dspActive ? 'Equalizador: DSP ativo' : dspState.cable === false ? 'Equalizador: falta instalar o VB-CABLE' : dspState.enabled ? 'Equalizador: o DSP não está rodando' : 'Equalizador: DSP desligado'"
         aria-label="Equalizador"
         :aria-pressed="onEq"
         @click="toggleEq"

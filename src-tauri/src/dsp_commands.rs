@@ -35,10 +35,17 @@ pub async fn dsp_set_enabled(app: AppHandle, enabled: bool) -> Result<(), String
     .await
 }
 
-/// Volume do app (0–100) no volume principal do CamillaDSP.
+/// Volume do app no CamillaDSP e, sem o cabo, no player.
+pub fn set_volume(app: &AppHandle, percent: f64) -> Result<(), String> {
+    let r = app.state::<AppState>().dsp.set_volume(percent);
+    crate::player::push_volume(app);
+    r
+}
+
+/// Volume do app (0–100).
 #[tauri::command]
 pub async fn dsp_set_volume(app: AppHandle, percent: f64) -> Result<(), String> {
-    blocking(move || app.state::<AppState>().dsp.set_volume(percent)).await
+    blocking(move || set_volume(&app, percent)).await
 }
 
 #[derive(serde::Serialize)]
@@ -141,4 +148,31 @@ pub fn preset_delete(name: String) -> Result<(), String> {
 #[tauri::command]
 pub fn open_volume_mixer() -> Result<(), String> {
     tauri_plugin_opener::open_url("ms-settings:apps-volume", None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cable_installed() -> Result<bool, String> {
+    blocking(|| Ok(crate::route::has_cable())).await
+}
+
+/// Baixa e abre o instalador do VB-CABLE (cable.rs). Volta quando ele fecha; devolve se o cabo já apareceu.
+#[tauri::command]
+pub async fn install_cable() -> Result<bool, String> {
+    blocking(|| {
+        crate::cable::install()?;
+        // O Windows leva alguns segundos para mostrar o aparelho novo.
+        for _ in 0..10 {
+            if crate::route::has_cable() {
+                return Ok(true);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        Ok(false)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn open_cable_site() -> Result<(), String> {
+    tauri_plugin_opener::open_url(crate::cable::SITE, None::<&str>).map_err(|e| e.to_string())
 }

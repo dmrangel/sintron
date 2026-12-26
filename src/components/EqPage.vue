@@ -7,6 +7,7 @@ const tab = ref<"eq" | "fix" | "space" | "tone" | "master" | "output">("eq");
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { dsp, dspState, EQ_CURVES, eqCurve, FILTER_LABELS, hasGain, type Band, type DspStatus, type EqTarget, type FilterType, type Preset } from "../dsp";
 import { player } from "../player";
+import CableInstall from "./CableInstall.vue";
 import EqCurve from "./EqCurve.vue";
 import MasterEffects from "./MasterEffects.vue";
 import OtherEffects from "./OtherEffects.vue";
@@ -250,7 +251,14 @@ function resetPreset() {
       </div>
     </section>
 
-    <section v-if="player.state?.route_error" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
+    <section v-if="dspState.cable === false" class="rounded-app-lg bg-app-card p-4 text-sm">
+      <p class="mb-3">
+        <b class="text-app-text-strong">O equalizador precisa do VB-CABLE.</b>
+        {{ player.state?.external ? "Sem ele, o som do Spotify não passa pelo Sintron." : "Sem ele a música toca, mas sem os efeitos." }}
+      </p>
+      <CableInstall />
+    </section>
+    <section v-else-if="player.state?.route_error" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
       <b class="text-app-danger">O som do Spotify não está passando pelo Sintron.</b> {{ player.state.route_error }}
     </section>
     <section v-else-if="routingProblem" class="rounded-app-lg border border-app-danger bg-app-card p-4 text-sm">
@@ -263,6 +271,8 @@ function resetPreset() {
     </section>
     <p v-if="status?.error" class="text-sm text-app-danger">{{ status.error }}</p>
 
+    <!-- Sem o cabo nenhum efeito age: só o aviso acima. -->
+    <template v-if="dspState.cable !== false">
     <!-- Menu das seções -->
     <div role="tablist" aria-label="Efeitos" class="flex flex-wrap gap-2">
       <button
@@ -382,5 +392,6 @@ function resetPreset() {
 
     <p v-if="info" class="text-sm text-app-accent">{{ info }}</p>
     <p v-if="error" class="text-sm text-app-danger">{{ error }}</p>
+    </template>
   </div>
 </template>

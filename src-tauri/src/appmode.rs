@@ -92,7 +92,7 @@ pub fn start(app: AppHandle) {
                 let n = ticks.map_or(0, |n| n.wrapping_add(1));
                 ticks = Some(n);
                 if n % 4 == 0 {
-                    problem = route::to_cable().err();
+                    problem = route::SPOTIFY.to_cable(&route::spotify_pids()).err();
                 }
                 let mut v = read(&mut seen).unwrap_or_else(|_| state(None, true, 0, 0, 0, false));
                 v["route_error"] = json!(problem);
@@ -103,7 +103,7 @@ pub fn start(app: AppHandle) {
                 }
             } else {
                 if ticks.take().is_some() {
-                    route::restore();
+                    route::SPOTIFY.restore(&route::spotify_pids());
                 }
                 seen = fresh();
             }

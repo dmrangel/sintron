@@ -29,7 +29,7 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - OAuth: Authorization Code com PKCE. Redirect em http://127.0.0.1:<porta>/callback
   (o Spotify não aceita `localhost`).
 - Áudio: o msedge.exe do player toca no "CABLE Input (VB-Audio Virtual Cable)" (preferência por
-  executável no Mixer de volume); o CamillaDSP captura "CABLE Output" via WASAPI shared com
+  executável, que vale para todo o Edge: route.rs põe ao abrir e tem de devolver ao fechar); o CamillaDSP captura "CABLE Output" via WASAPI shared com
   enable_rate_adjust + AsyncSinc. Ele só resolve a saída ao abrir (`device: null` não acompanha fone que sai e
   volta): dsp/output.rs vigia as saídas e manda o nome e a taxa da certa. Valores validados: chunksize 1024, target_level 1024 (spikes/fase0/vbcable.yml).
   WASAPI shared exige samplerate igual ao formato padrão de cada dispositivo (cabo 48000 Hz; o da saída é lido na hora).

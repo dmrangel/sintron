@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
+use crate::dsp::extras::percent_to_db;
+use crate::route;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const PLAYER_PORT: u16 = 8891;
@@ -70,6 +73,64 @@ fn edge_path() -> Option<PathBuf> {
 }
 
 pub type Edge = crate::procjob::Managed;
+
+/// Para onde vai o som do player. No cabo, quem faz o volume é o CamillaDSP e o SDK fica cheio. Fora dele (sem o
+/// VB-CABLE, ou nos instantes até o Windows trocar a saída), o volume tem de ser o do próprio SDK.
+#[derive(Default)]
+pub struct Sound {
+    on_cable: AtomicBool,
+    /// Pedidos da página à espera de uma mudança (GET /volume).
+    waiting: Mutex<Vec<tiny_http::Request>>,
+}
+
+/// O que a página recebe: volume do SDK (0–1) e se o som já está no cabo.
+fn page_volume(on_cable: bool, percent: f64) -> String {
+    let gain = if on_cable { 1.0 } else { 10f64.powf(percent_to_db(percent) / 20.0) };
+    format!("{gain:.4}-{}", on_cable as u8)
+}
+
+fn current_volume(app: &AppHandle) -> String {
+    let state = app.state::<AppState>();
+    let percent = state.dsp.settings.lock().unwrap().volume;
+    page_volume(state.sound.on_cable.load(Ordering::SeqCst), percent)
+}
+
+/// Avisa a página do player que o volume mudou.
+pub fn push_volume(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let mut waiting = state.sound.waiting.lock().unwrap();
+    let now = current_volume(app);
+    for req in waiting.drain(..) {
+        respond(req, 200, now.clone(), "text/plain");
+    }
+}
+
+/// Mantém o Edge do player no cabo. Devolve true quando já está lá (ou não há o que fazer).
+fn route_edge(app: &AppHandle, pids: &[u32], problem: &mut Option<String>) -> bool {
+    let sound = &app.state::<AppState>().sound;
+    let was = sound.on_cable.load(Ordering::SeqCst);
+    let (now, error) = match (route::has_cable(), was) {
+        (false, _) => (false, None),
+        (true, was) => match route::EDGE.to_cable(pids) {
+            // Sem áudio aberto o Windows não responde: vale o que já se sabia.
+            Ok(there) => (there || was, None),
+            // Não deu para mudar: vale a escolha feita à mão no Mixer de volume, como antes.
+            Err(e) => (true, Some(e)),
+        },
+    };
+    if error != *problem {
+        if let Some(e) = &error {
+            log_line(app, e);
+        }
+        *problem = error;
+    }
+    if now != was {
+        sound.on_cable.store(now, Ordering::SeqCst);
+        push_volume(app);
+        log_line(app, if now { "som do player no cabo" } else { "som do player direto na saída (sem o VB-CABLE)" });
+    }
+    now
+}
 
 /// Esconde toda janela visível dos processos dados: fora da tela, sem botão na barra nem Alt+Tab. Ela
 /// continua "mostrada", então a reprodução não muda. Devolve quantas existem (0 = player sem janela).
@@ -135,6 +196,7 @@ pub fn supervise(app: AppHandle) {
         let mut backoff = Duration::from_secs(1);
         let (mut opened, mut last, mut watch) = (Instant::now(), 0, Watch::default());
         let mut exit_logged = false;
+        let (mut routed, mut checked, mut problem) = (false, Instant::now(), None);
         loop {
             let state = app.state::<AppState>();
             let (mut open, mut died) = (false, false);
@@ -145,6 +207,7 @@ pub fn supervise(app: AppHandle) {
                     if e.child.id() != last {
                         exit_logged = false;
                         (opened, last, watch) = (Instant::now(), e.child.id(), Watch::default());
+                        routed = false;
                     }
                     let pids = e.pids();
                     let windows = hide_windows(&pids);
@@ -161,6 +224,14 @@ pub fn supervise(app: AppHandle) {
                 }
                 if died {
                     slot.take();
+                }
+            }
+            // Até acertar, a cada volta; depois, de vez em quando (o cabo pode ser instalado ou a escolha, desfeita).
+            if open && (!routed || checked.elapsed() > Duration::from_secs(2)) {
+                // Com o slot preso: `stop_edge` devolve a saída e não pode ser desfeito aqui.
+                let slot = state.edge.lock().unwrap();
+                if let Some(e) = slot.as_ref() {
+                    (routed, checked) = (route_edge(&app, &e.pids(), &mut problem), Instant::now());
                 }
             }
             if open && opened.elapsed() > Duration::from_secs(60) {
@@ -232,7 +303,14 @@ pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn stop_edge(app: &AppHandle) {
-    app.state::<AppState>().edge.lock().unwrap().take();
+    let state = app.state::<AppState>();
+    let mut slot = state.edge.lock().unwrap();
+    // Com o Edge ainda aberto (o Windows só conhece processo vivo) e logo antes de fechá-lo, para o som não escapar.
+    if let Some(e) = slot.as_ref() {
+        route::EDGE.restore(&e.pids());
+    }
+    slot.take();
+    state.sound.on_cable.store(false, Ordering::SeqCst);
 }
 
 pub fn log_line(app: &AppHandle, msg: &str) {
@@ -268,6 +346,19 @@ pub fn start_server(app: AppHandle) -> Result<(), String> {
                     match cid.ok_or_else(|| "sem Client ID".to_string()).and_then(|c| state.spotify.access_token(&c, 300)) {
                         Ok(t) => respond(req, 200, t, "text/plain"),
                         Err(e) => respond(req, 503, e, "text/plain; charset=utf-8"),
+                    }
+                }
+                // Fica esperando até o volume ser diferente do que a página já tem.
+                ("GET", "/volume") => {
+                    let have = req.url().split_once("have=").map(|(_, v)| v.to_owned());
+                    let state = app.state::<AppState>();
+                    let mut waiting = state.sound.waiting.lock().unwrap();
+                    let now = current_volume(&app);
+                    if have.as_deref() == Some(&now) {
+                        waiting.push(req);
+                    } else {
+                        drop(waiting);
+                        respond(req, 200, now, "text/plain");
                     }
                 }
                 ("POST", "/state") => {
@@ -335,6 +426,17 @@ mod tests {
         // O Chromium só considera o último --disable-features: tudo tem de ficar num só.
         let off: Vec<_> = EDGE_FLAGS.iter().filter(|f| f.starts_with("--disable-features=")).collect();
         assert!(off.len() == 1 && off[0].contains("HardwareMediaKeyHandling"));
+    }
+
+    /// Fora do cabo o CamillaDSP não faz o volume: sem isto a música sairia sempre no máximo.
+    #[test]
+    fn volume_fora_do_cabo_e_o_do_player() {
+        assert_eq!(page_volume(true, 30.0), "1.0000-1");
+        assert_eq!(page_volume(false, 100.0), "1.0000-0");
+        assert_eq!(page_volume(false, 50.0), "0.2500-0");
+        assert_eq!(page_volume(false, 0.0), "0.0000-0");
+        // A página põe esse volume antes de tocar e abre o áudio (mudo) para o Windows poder trocar a saída.
+        assert!(PAGE.contains("/volume?have=") && PAGE.contains("new AudioContext()") && !PAGE.contains("setVolume(1.0)"));
     }
 
     #[test]

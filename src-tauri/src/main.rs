@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appmode;
+mod cable;
 mod commands;
 mod config;
 mod desktop;
@@ -23,6 +24,7 @@ pub struct AppState {
     /// device_id do Web Playback SDK (None enquanto o player não está pronto).
     pub device_id: Mutex<Option<String>>,
     pub edge: Mutex<Option<player::Edge>>,
+    pub sound: player::Sound,
     pub desktop: desktop::Desktop,
     pub vis: vis::Vis,
 }
@@ -41,6 +43,7 @@ fn main() {
         dsp: dsp::Dsp::new(),
         device_id: Mutex::new(None),
         edge: Mutex::new(None),
+        sound: Default::default(),
         desktop: Default::default(),
         vis: Default::default(),
     };
@@ -83,6 +86,8 @@ fn main() {
             commands::app_status,
             commands::set_client_id,
             commands::set_app_mode,
+            commands::copied_client_id,
+            commands::open_spotify_dashboard,
             commands::login,
             commands::logout,
             commands::play_uri,
@@ -131,6 +136,9 @@ fn main() {
             dsp_commands::preset_load,
             dsp_commands::preset_delete,
             dsp_commands::open_volume_mixer,
+            dsp_commands::cable_installed,
+            dsp_commands::install_cable,
+            dsp_commands::open_cable_site,
             vis::visualizer,
         ])
         .build(tauri::generate_context!())
@@ -139,10 +147,10 @@ fn main() {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 if appmode::on(app) {
-                    route::restore();
+                    route::SPOTIFY.restore(&route::spotify_pids());
                 }
-                app.state::<AppState>().dsp.shutdown();
                 player::stop_edge(app);
+                app.state::<AppState>().dsp.shutdown();
             }
         });
 }
