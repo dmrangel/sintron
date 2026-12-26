@@ -42,6 +42,8 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   route.rs manda o som dele para o cabo sozinho e devolve ao sair do modo ou fechar o app.
 - Tela do equalizador: uma seção por vez, pelo menu do topo, sem rolar em 1280×720. Efeito novo entra numa seção existente.
 - Presets de DSP ficam em JSON próprio (formato em PLANO.md), nunca YAML do CamillaDSP direto.
+- Registro de problemas em logbook.rs (`sintron.log`): nunca escrever nele nomes de músicas, tokens ou Client ID. Nada grande (capa, listas) vai
+  por `emit`: a tela não devolve a memória; mandar um número e deixar a tela pedir por `invoke`.
 - Medir a RAM ao fim de cada fase e registrar em PLANO.md.
 - Frontend: Vue 3 + Tailwind. Componentes usam só tokens --app-* (tokens.css), nunca cores fixas.
 - Valores de tema vêm de packages/assets/styles/variables.css do repositório modrinth/code.

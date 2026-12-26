@@ -203,23 +203,7 @@ impl Dsp {
 
     /// Envia comandos e devolve as respostas (uma conexão, vários comandos).
     pub fn ws(&self, cmds: &[Value]) -> Result<Vec<Value>, String> {
-        let (mut sock, _) = tungstenite::connect(format!("ws://127.0.0.1:{WS_PORT}")).map_err(|e| format!("WebSocket do CamillaDSP: {e}"))?;
-        let mut out = vec![];
-        for c in cmds {
-            sock.send(tungstenite::Message::Text(c.to_string().into())).map_err(|e| e.to_string())?;
-            loop {
-                match sock.read().map_err(|e| e.to_string())? {
-                    tungstenite::Message::Text(t) => {
-                        out.push(serde_json::from_str(t.as_str()).unwrap_or(Value::Null));
-                        break;
-                    }
-                    tungstenite::Message::Close(_) => return Err("WebSocket fechado".into()),
-                    _ => continue,
-                }
-            }
-        }
-        let _ = sock.close(None);
-        Ok(out)
+        talk(WS_PORT, Duration::from_secs(3), cmds)
     }
 
     /// Salva as configurações e aplica ao vivo (SetConfigJson). Se o CamillaDSP ainda está subindo,
@@ -331,12 +315,42 @@ fn log_tail() -> String {
     text.lines().rev().find(|l| l.contains("ERROR") || l.contains("WARN")).unwrap_or("").chars().take(300).collect()
 }
 
+fn note(app: &AppHandle, text: &str) {
+    crate::logbook::write("som", text);
+    let _ = app.emit("dsp-log", text);
+}
+
+/// Conversa com o CamillaDSP com limite de tempo: se ele travar, volume, ajustes e o supervisor não travam junto.
+fn talk(port: u16, limit: Duration, cmds: &[Value]) -> Result<Vec<Value>, String> {
+    let fail = |e: String| format!("WebSocket do CamillaDSP: {e}");
+    let stream = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), limit).map_err(|e| fail(e.to_string()))?;
+    stream.set_read_timeout(Some(limit)).and_then(|_| stream.set_write_timeout(Some(limit))).map_err(|e| fail(e.to_string()))?;
+    let (mut sock, _) = tungstenite::client(format!("ws://127.0.0.1:{port}"), stream).map_err(|e| fail(e.to_string()))?;
+    let mut out = vec![];
+    for c in cmds {
+        sock.send(tungstenite::Message::Text(c.to_string().into())).map_err(|e| fail(e.to_string()))?;
+        loop {
+            match sock.read().map_err(|e| fail(e.to_string()))? {
+                tungstenite::Message::Text(t) => {
+                    out.push(serde_json::from_str(t.as_str()).unwrap_or(Value::Null));
+                    break;
+                }
+                tungstenite::Message::Close(_) => return Err(fail("fechado".into())),
+                _ => continue,
+            }
+        }
+    }
+    let _ = sock.close(None);
+    Ok(out)
+}
+
 /// Inicia o CamillaDSP e um supervisor que o reinicia se cair.
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
         let dsp = &app.state::<crate::AppState>().dsp;
         let mut backoff = Duration::from_secs(2);
         let mut started_at = Instant::now();
+        let (mut asked_at, mut silent) = (Instant::now(), 0);
         loop {
             if dsp.shutting_down.load(Ordering::SeqCst) {
                 return;
@@ -354,7 +368,7 @@ pub fn start(app: AppHandle) {
             }
             let moved = dsp.refresh_output(!running);
             if moved {
-                let _ = app.emit("dsp-log", format!("som em: {}", dsp.current_output().unwrap_or_default()));
+                note(&app, &format!("som em: {}", dsp.current_output().unwrap_or_default()));
                 backoff = Duration::from_secs(2);
                 // Se ele caiu junto com a saída, o reinício abaixo já usa a nova.
                 if running {
@@ -368,7 +382,7 @@ pub fn start(app: AppHandle) {
                 if had_proc {
                     let msg = format!("CamillaDSP parou; reiniciando. {}", log_tail());
                     *dsp.last_error.lock().unwrap() = Some(msg.clone());
-                    let _ = app.emit("dsp-log", msg);
+                    note(&app, &msg);
                     if !moved {
                         std::thread::sleep(backoff);
                     }
@@ -377,19 +391,30 @@ pub fn start(app: AppHandle) {
                 match dsp.spawn(false) {
                     Ok(()) => {
                         started_at = Instant::now();
-                        let _ = app.emit("dsp-log", "CamillaDSP iniciado");
+                        note(&app, "CamillaDSP iniciado");
                     }
                     Err(e) => {
                         *dsp.last_error.lock().unwrap() = Some(e.clone());
-                        let _ = app.emit("dsp-log", e);
+                        note(&app, &e);
                         std::thread::sleep(backoff);
                         backoff = (backoff * 2).min(Duration::from_secs(30));
+                    }
+                }
+            } else if asked_at.elapsed() > Duration::from_secs(10) && started_at.elapsed() > Duration::from_secs(20) {
+                // Vivo mas sem responder três vezes seguidas: travou. Abre outro.
+                asked_at = Instant::now();
+                silent = if dsp.ws(&[json!("GetState")]).is_ok() { 0 } else { silent + 1 };
+                if silent >= 3 {
+                    silent = 0;
+                    note(&app, "CamillaDSP travou; reiniciando");
+                    if let Some(p) = dsp.proc.lock().unwrap().take() {
+                        p.stop();
                     }
                 }
             } else if started_at.elapsed() > Duration::from_secs(60) {
                 backoff = Duration::from_secs(2);
                 if dsp.last_error.lock().unwrap().take().is_some() {
-                    let _ = app.emit("dsp-log", "CamillaDSP estável");
+                    note(&app, "CamillaDSP estável");
                 }
             }
             std::thread::sleep(Duration::from_millis(1000));
@@ -402,6 +427,16 @@ mod tests {
     use super::*;
 
     /// A saída nova pode ter outra taxa (Bluetooth costuma ser 44100), e o WASAPI só aceita a dela.
+    /// 26/12/2026: sem limite de tempo, um CamillaDSP travado prendia o volume, os ajustes e o próprio supervisor.
+    #[test]
+    fn camilladsp_travado_nao_prende_o_app() {
+        // Aceita a conexão e nunca responde.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let start = Instant::now();
+        assert!(talk(silent.local_addr().unwrap().port(), Duration::from_millis(200), &[json!("GetState")]).is_err());
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
     #[test]
     fn config_segue_a_saida_em_uso() {
         let s = DspSettings::default();

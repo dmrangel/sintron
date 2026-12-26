@@ -6,8 +6,9 @@ import Icon from "../components/Icon.vue";
 import LikeButton from "../components/LikeButton.vue";
 import LoadMore from "../components/LoadMore.vue";
 import TrackList from "../components/TrackList.vue";
-import { attempt, canSave, checkLikes, go, lib, songOf, useFilter, usePaged, type CollectionRoute, type Item } from "../library";
-import { setSource } from "../queue";
+import { attempt, canSave, checkLikes, go, lib, notify, songOf, useFilter, usePaged, type CollectionRoute, type Item } from "../library";
+import { LIKED_ORIGIN, setSource } from "../queue";
+import { contextOrigin, playSmart } from "../smart";
 
 const props = defineProps<{ route: CollectionRoute }>();
 const r = props.route;
@@ -31,8 +32,18 @@ function playAll() {
   const uris = s.items.filter((t) => t.playable).map((t) => t.uri);
   attempt(async () => {
     await (context.value ? lib.playContext(context.value) : lib.playTracks(uris.slice(0, 100)));
-    setSource(uris);
+    setSource(uris, s.items, r.name === "liked" ? LIKED_ORIGIN : undefined);
   });
+}
+
+// Num álbum é quase sempre um artista só: não há o que espaçar.
+const mixing = ref(false);
+async function smart() {
+  const origin = r.name === "liked" ? LIKED_ORIGIN : contextOrigin(context.value);
+  if (mixing.value || !origin) return;
+  mixing.value = true;
+  await attempt(async () => notify(`Aleatório inteligente: ${await playSmart(origin, [...s.items])}`));
+  mixing.value = false;
 }
 
 const { q, active, items } = useFilter(s, more);
@@ -68,6 +79,15 @@ watch(savable, (i) => i && checkLikes([songOf(i)]), { immediate: true });
         @click="playAll"
       >
         <Icon name="play" /> Tocar
+      </button>
+      <button
+        v-if="r.name !== 'album'"
+        class="flex items-center gap-2 rounded-app bg-app-card px-4 py-2 font-semibold text-app-text-strong hover:bg-app-card-raised disabled:opacity-50"
+        :title="`Espaça os artistas e deixa para o fim o que você ouviu há pouco${r.name === 'playlist' ? '. Mistura curtidas dos mesmos artistas' : ''}`"
+        :disabled="!s.items.length || mixing"
+        @click="smart"
+      >
+        <Icon name="shuffle" class="text-app-accent" /> {{ mixing ? "Montando…" : "Aleatório inteligente" }}
       </button>
       <LikeButton v-if="savable" :song="songOf(savable)" />
       </div>

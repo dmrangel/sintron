@@ -59,6 +59,19 @@ export const CROSSFEED_PRESETS = [
   { label: "Jan Meier", cutoff_hz: 650, level_db: 9.5 },
 ];
 
+/** R.A.C.E.: o atraso certo depende do ângulo das caixas (o som leva 115 µs a mais até o outro ouvido com caixas juntas e
+ * 250 µs com caixas afastadas). Valores calculados com um modelo simples de cabeça, em 26/12/2026. */
+export const RACE_PRESETS = [
+  { label: "Notebook", hint: "caixas bem juntas", delay_us: 85, attenuation_db: 3, low_hz: 150, high_hz: 7000 },
+  { label: "Caixas no PC", hint: "uns 60 cm entre elas", delay_us: 145, attenuation_db: 3, low_hz: 150, high_hz: 5000 },
+  { label: "Caixas grandes", hint: "afastadas, na mesa ou sala", delay_us: 220, attenuation_db: 4, low_hz: 150, high_hz: 5000 },
+];
+/** O ajuste de fábrica até 26/12/2026: com caixas comuns, separava menos os lados do que sem o efeito. */
+export const OLD_RACE = { delay_us: 70, attenuation_db: 3, low_hz: 250, high_hz: 5000 };
+type RaceSet = typeof OLD_RACE;
+export const sameRace = (a: RaceSet, b: RaceSet) =>
+  a.delay_us === b.delay_us && a.attenuation_db === b.attenuation_db && a.low_hz === b.low_hz && a.high_hz === b.high_hz;
+
 /** Curvas prontas do equalizador: [tipo, Hz, dB, Q]. */
 type Curve = [FilterType, number, number, number][];
 const CURVES: Record<string, Curve> = {

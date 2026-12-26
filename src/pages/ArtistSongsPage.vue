@@ -25,7 +25,7 @@ function playAll() {
   const uris = view.items.filter((t) => t.playable).map((t) => t.uri);
   attempt(async () => {
     await lib.playTracks(uris.slice(0, 100));
-    setSource(uris);
+    setSource(uris, view.items);
   });
 }
 </script>

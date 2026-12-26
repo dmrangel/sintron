@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import { dsp, dspState } from "../dsp";
 import { back, checkLikes, go, lib, nav, notify } from "../library";
 import { api, currentSong, djPlaying, fmtTime, player, positionAt, previous } from "../player";
+import { smartOn, startSmart, stopSmart } from "../smart";
 import { expanded } from "../visualizer";
 import Icon from "./Icon.vue";
 import LikeButton from "./LikeButton.vue";
@@ -70,6 +71,23 @@ watch(() => st.value?.track?.uri, () => song.value && checkLikes([song.value], t
 const REPEAT = ["off", "context", "track"] as const;
 const nextRepeat = () => lib.setRepeat(REPEAT[((st.value?.repeat ?? 0) + 1) % 3]);
 
+// Como no Spotify, um botão só: desligado → aleatório → inteligente → desligado.
+const mixing = ref(false);
+const shuffleTitle = computed(() => (smartOn.value ? "Aleatório inteligente ligado" : st.value?.shuffle ? "Aleatório ligado (de novo: inteligente)" : "Aleatório"));
+async function nextShuffle() {
+  if (mixing.value) return;
+  mixing.value = true;
+  try {
+    if (smartOn.value) {
+      await stopSmart();
+      notify("Aleatório desligado");
+    } else if (st.value?.shuffle && st.value.active && st.value.track) notify(`Aleatório inteligente: ${await startSmart()}`);
+    else await lib.setShuffle(!st.value?.shuffle);
+  } finally {
+    mixing.value = false;
+  }
+}
+
 // O DJ não aceita aleatório nem repetir. Pedir outra seleção só existe no aplicativo do Spotify; o som continua aqui.
 const dj = computed(djPlaying);
 async function askDj() {
@@ -111,8 +129,8 @@ function onSeekChange() {
     <!-- Controles e progresso -->
     <div class="flex flex-1 flex-col items-center gap-1">
       <div class="flex items-center gap-4">
-        <button v-if="!st?.external" :class="[st?.shuffle ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong', { invisible: dj }]" title="Aleatório" aria-label="Aleatório" :aria-pressed="!!st?.shuffle" @click="run(() => lib.setShuffle(!st?.shuffle))">
-          <Icon name="shuffle" />
+        <button v-if="!st?.external"  class="relative disabled:opacity-50" :class="[st?.shuffle || smartOn ? 'text-app-accent' : 'text-app-text-muted hover:text-app-text-strong', { invisible: dj }]" :title="shuffleTitle" :aria-label="shuffleTitle" :aria-pressed="st?.shuffle || smartOn" :disabled="mixing" @click="run(nextShuffle)">
+          <Icon name="shuffle" /><span v-if="smartOn" class="absolute -top-1.5 -right-2 text-[10px] font-bold">✦</span>
         </button>
         <button class="hover:text-app-text-strong" title="Anterior" aria-label="Anterior" @click="run(previous)"><Icon name="prev" /></button>
         <button

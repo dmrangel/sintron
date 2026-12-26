@@ -1,6 +1,7 @@
 // Navegação e biblioteca (espelha src-tauri/src/library.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { computed, reactive, ref, shallowReactive, watch } from "vue";
+import { report } from "./report";
 import { clearCopies, copyInstead, copyNotice, removeFromCopies, saveCopy } from "./copies";
 
 export interface Ref {
@@ -52,7 +53,8 @@ export const lib = {
   queue: () => invoke<{ current: Item | null; next: Item[] }>("lib_queue"),
   areLiked: (uris: string[]) => invoke<boolean[]>("lib_are_liked", { uris }),
   setLiked: (uris: string[], liked: boolean) => invoke<void>("lib_set_liked", { uris, liked }),
-  playContext: (context: string, start?: string) => invoke<void>("play_context", { context, start: start ?? null }),
+  playContext: (context: string, start?: string, positionMs?: number) =>
+    invoke<void>("play_context", { context, start: start ?? null, positionMs: positionMs && Math.round(positionMs) }),
   playTracks: (uris: string[], positionMs = 0) => invoke<void>("play_tracks", { uris, positionMs: Math.round(positionMs) }),
   queueAdd: (uri: string) => invoke<void>("queue_add", { uri }),
   setShuffle: (on: boolean) => invoke<void>("set_shuffle", { on }),
@@ -162,6 +164,8 @@ function saveIndex(x: LikedIndex) {
     // Sem espaço: na próxima vez lê tudo de novo.
   }
 }
+/** As curtidas já guardadas no computador, sem gastar a cota. Vazia até a primeira leitura terminar. */
+export const likedSongs = (): Song[] => (readIndex()?.songs ?? []).filter((s) => likes.get(s.uri) !== false);
 /** A lista guardada com as novidades da primeira página, ou null se algo mais mudou e é preciso ler tudo. */
 function catchUp(old: LikedIndex | null, p: Page): LikedIndex | null {
   const first = old?.songs[0]?.uri;
@@ -316,6 +320,7 @@ export const toast = ref<{ text: string; error: boolean } | null>(null);
 let toastTimer = 0;
 export function notify(text: string, error = false) {
   toast.value = { text, error };
+  if (error) report(`aviso: ${text}`);
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (toast.value = null), error ? 7000 : 2500);
 }

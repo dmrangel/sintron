@@ -5,12 +5,15 @@ import DesktopSettings from "../components/DesktopSettings.vue";
 import PlayerLog from "../components/PlayerLog.vue";
 import { attempt } from "../library";
 import { api, player } from "../player";
+import { setSource } from "../queue";
 import { setTheme, theme, THEMES } from "../theme";
 import { shown } from "../visualizer";
 
 const uri = ref("");
 async function playUri() {
-  if (await attempt(() => api.playUri(uri.value), "Tocando")) uri.value = "";
+  if (!(await attempt(() => api.playUri(uri.value), "Tocando"))) return;
+  uri.value = "";
+  setSource([]);
 }
 </script>
 
@@ -65,7 +68,18 @@ async function playUri() {
     </form>
   </section>
 
-  <PlayerLog v-if="!player.state?.external" />
+  <PlayerLog v-if="!player.state?.external" class="mb-4" />
+
+  <section class="flex items-center gap-4 rounded-app-lg bg-app-card p-5">
+    <div class="flex-1">
+      <h2 class="font-semibold text-app-text-strong">Registro de problemas</h2>
+      <p class="text-sm text-app-text-muted">
+        Travamentos, erros e uso de memória ficam em um arquivo no seu computador, sem senhas nem o que você ouve. Se algo der errado, envie o
+        <b>sintron.log</b>.
+      </p>
+    </div>
+    <button class="rounded-app bg-app-card-raised px-4 py-2 font-semibold text-app-text-strong" @click="attempt(api.openLog)">Abrir a pasta</button>
+  </section>
 </template>
 
 <style scoped>

@@ -9,6 +9,7 @@ mod desktop;
 mod dsp;
 mod dsp_commands;
 mod library;
+mod logbook;
 mod player;
 mod procjob;
 mod route;
@@ -36,6 +37,7 @@ impl AppState {
 }
 
 fn main() {
+    logbook::catch_panics();
     config::migrate_from_spotron();
     let state = AppState {
         config: Mutex::new(config::load_config()),
@@ -61,6 +63,7 @@ fn main() {
                 std::process::exit(0);
             }
             let handle = app.handle().clone();
+            logbook::start(handle.clone());
             player::start_server(handle.clone())?;
             dsp::start(handle.clone());
             player::supervise(handle.clone());
@@ -84,6 +87,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_status,
+            appmode::app_cover,
+            logbook::ui_alive,
+            logbook::log_ui,
+            logbook::open_log,
             commands::set_client_id,
             commands::set_app_mode,
             commands::copied_client_id,
@@ -147,6 +154,7 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
+                logbook::write("app", "Sintron fechado");
                 if appmode::on(app) {
                     route::SPOTIFY.restore(&route::spotify_pids());
                 }
