@@ -162,6 +162,8 @@ function saveIndex(x: LikedIndex) {
     // Sem espaço: na próxima vez lê tudo de novo.
   }
 }
+/** As curtidas já guardadas no computador, sem gastar a cota. Vazia até a primeira leitura terminar. */
+export const likedSongs = (): Song[] => (readIndex()?.songs ?? []).filter((s) => likes.get(s.uri) !== false);
 /** A lista guardada com as novidades da primeira página, ou null se algo mais mudou e é preciso ler tudo. */
 function catchUp(old: LikedIndex | null, p: Page): LikedIndex | null {
   const first = old?.songs[0]?.uri;
