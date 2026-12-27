@@ -88,7 +88,8 @@ const CURVES: Record<string, Curve> = {
   "Voz / podcast": [["highpass", 80, 0, 0.7], ["peaking", 250, -2, 1], ["peaking", 2500, 3.5, 0.8], ["highshelf", 10000, -1, 0.7]],
   Acústico: [["lowshelf", 100, 1.5, 0.7], ["peaking", 2200, 1.5, 0.8], ["highshelf", 11000, 1.5, 0.7]],
   Lounge: [["lowshelf", 90, 2.5, 0.7], ["peaking", 1500, 1, 0.7], ["highshelf", 8000, -1, 0.7]],
-  "Curva em V": [["lowshelf", 85, 5, 0.7], ["peaking", 800, -2.5, 0.7], ["highshelf", 7000, 4.5, 0.7]],
+  // A do Vértice (10 bandas, com autorização do autor) em 5; no lugar da nossa "Curva em V", que apagava a voz.
+  "Audiophile V-Shape": [["peaking", 30, 1, 0.4], ["lowshelf", 140, 5, 0.7], ["peaking", 500, -2.5, 0.6], ["peaking", 7600, 6, 0.4], ["highshelf", 15000, 4.5, 1.3]],
 };
 export const EQ_CURVES = Object.keys(CURVES);
 export const eqCurve = (name: string): Band[] => CURVES[name].map(([type, freq, gain_db, q]) => ({ type, freq, gain_db, q, enabled: true }));

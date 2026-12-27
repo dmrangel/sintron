@@ -293,7 +293,7 @@ fn job(s: &DspSettings) -> fx::stage::Job {
         after: fx::limit::After {
             limit: p.limiter.enabled,
             gain_db: volume + p.preamp_db + correction.map_or(0.0, |c| c.preamp_db),
-            correction: correction.map_or(vec![], |c| c.filters.clone()),
+            correction: correction.map_or(vec![], |c| c.filters.clone()).into_iter().chain(extras::protection_bands(&p.protection)).collect(),
             eq: p.filters.clone(),
             target: p.eq_target,
         },

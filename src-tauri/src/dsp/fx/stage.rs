@@ -23,10 +23,11 @@ pub struct Job {
 }
 
 impl Job {
-    /// Precisa passar por aqui? Reforço de equalizador também conta: é este limiter que o segura sem distorcer.
+    /// Precisa passar por aqui? Tudo que pode passar do teto conta: é este limiter que o segura sem distorcer.
+    /// Filtro que só tira também: mexer na fase aumenta o pico (um passa-alta cortava 0,4% do som).
     pub fn active(&self) -> bool {
-        let boost = self.after.correction.iter().chain(&self.after.eq).filter(|b| b.enabled && b.kind.has_gain()).map(|b| b.gain_db).fold(0.0, f64::max);
-        self.fx.active() || self.race.enabled || (self.after.limit && boost > 0.05)
+        let filter = self.after.correction.iter().chain(&self.after.eq).any(|b| b.enabled && (!b.kind.has_gain() || b.gain_db.abs() > 0.05));
+        self.fx.active() || self.race.enabled || (self.after.limit && (filter || self.after.gain_db > 0.0))
     }
 }
 

@@ -4,6 +4,7 @@
 //! - Loudness adaptativo: filtro Loudness ligado ao volume principal (fader Main).
 //! O volume principal do CamillaDSP existe sempre (SetVolume / -g), sem filtro no pipeline.
 
+use super::preset::{Band, FilterType};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -115,6 +116,12 @@ pub fn protection_and_loudness(p: &Protection, l: &Loudness, filters: &mut Map<S
         names.push("loudness".into());
     }
     names
+}
+
+/// A proteção como biquads, para o limiter dos efeitos medir o pico que ela deixa (Butterworth de 4ª ordem = dois).
+pub fn protection_bands(p: &Protection) -> Vec<Band> {
+    let cut = |kind, freq: f64| [0.5412, 1.3066].map(|q| Band { kind, freq, gain_db: 0.0, q, enabled: p.enabled && freq > 0.0 });
+    [cut(FilterType::Highpass, p.subsonic_hz), cut(FilterType::Lowpass, p.ultrasonic_hz)].concat().into_iter().filter(|b| b.enabled).collect()
 }
 
 /// Volume do app (0–100 na UI) → dB do volume principal do CamillaDSP. Curva quadrática:

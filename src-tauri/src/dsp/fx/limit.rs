@@ -110,6 +110,13 @@ pub struct Limit {
     /// Amostras sem aprender depois de um ajuste: o que sai ainda é do ajuste anterior.
     wait: u32,
     settle: u32,
+    /// Volume de base: numa música que passa do teto toda hora, abaixa tudo devagar e por igual, em vez de
+    /// deixar a música inteira afundar e voltar a cada batida.
+    base: f64,
+    down: f64,
+    up: f64,
+    /// Depois de mudar o volume ou o equalizador, a base antiga some logo.
+    fresh: u32,
 }
 
 impl Limit {
@@ -127,11 +134,16 @@ impl Limit {
             recover: 1.0 - (-1.0 / (20.0 * fs)).exp(),
             wait: 0,
             settle: (0.1 * fs) as u32,
+            base: 1.0,
+            down: 1.0 - (-1.0 / (0.15 * fs)).exp(),
+            up: 1.0 - (-1.0 / (15.0 * fs)).exp(),
+            fresh: 0,
         }
     }
 
     /// `peak`: quanto esta amostra vai dar no fim (Meter::peak).
     pub fn run(&mut self, x: [f64; 2], peak: f64) -> [f64; 2] {
+        let (x, peak) = (x.map(|v| v * self.base), peak * self.base);
         let top = CEILING * self.trim;
         let need = if peak > top { top / peak } else { 1.0 };
         while self.lowest.back().is_some_and(|b| b.1 >= need) {
@@ -146,6 +158,18 @@ impl Limit {
         if self.held > 0.999_999 {
             self.held = 1.0;
         }
+        // Até 1 dB fica por conta da redução rápida, que nesse tamanho não se ouve: o som não abaixa mais que o preciso.
+        self.base += if self.held < 0.999 {
+            self.down * self.base * (self.held / 0.89 - 1.0).min(0.0)
+        } else if self.fresh > 0 {
+            30.0 * self.up * (1.0 - self.base)
+        } else {
+            self.up * (1.0 - self.base)
+        };
+        if self.base > 0.999_999 {
+            self.base = 1.0;
+        }
+        self.fresh = self.fresh.saturating_sub(1);
         self.ramp.push_back(self.held);
         self.sum += self.held - self.ramp.pop_front().unwrap();
         self.line.push_back(x);
@@ -158,6 +182,7 @@ impl Limit {
         self.trim = 1.0;
         self.used.iter_mut().for_each(|t| *t = 1.0);
         self.wait = self.settle;
+        self.fresh = 20 * self.settle;
     }
 
     /// `out`: o pico que saiu de fato no fim de tudo.

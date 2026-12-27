@@ -36,7 +36,9 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - Toolchain Rust: MSVC. Shell para pipes binários: cmd ou PowerShell 7+, nunca PowerShell 5.
 - Efeitos que o CamillaDSP não faz (saturação, ambiência, tom, auto-gain…) ficam em src-tauri/src/dsp/fx/: o Sintron captura o
   cabo, processa e escreve na entrada padrão do CamillaDSP. Só entra no caminho quando algum é ligado. Mesma lista de efeitos do
-  Vértice (sem licença: nunca copiar código de lá).
+  Vértice (github.com/skoolag3/VerticePlayerPC): o autor autorizou usar tudo (dito pelo usuário em 27/12/2026).
+- Tudo que pode passar de 0 dBFS (reforço, pré-amplificação, qualquer filtro) tem de contar em Job::active e no Meter (fx/limit.rs):
+  o Limiter do CamillaDSP corta a onda. fx/tests.rs mede cada curva e efeito com música alta.
 - Modo sem Premium (appmode.rs): o aplicativo oficial do Spotify toca e o Sintron só equaliza e controla pelo Windows.
   Os anúncios passam como vêm: nunca silenciar, pular ou detectar.
   route.rs manda o som dele para o cabo sozinho e devolve ao sair do modo ou fechar o app.

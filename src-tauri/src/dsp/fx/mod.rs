@@ -459,6 +459,8 @@ struct Color {
     dac_mix: Smooth,
     phase: [Bq; 2],
     roll: [Bq; 2],
+    /// Reforço de graves e agudos que chega aqui.
+    pushed: Smooth,
 }
 
 impl Color {
@@ -471,6 +473,7 @@ impl Color {
             dc: std::array::from_fn(|_| Lp::new(5.0, fs)),
             dac: Dac::Linear,
             dac_mix: Smooth::new(0.0, fs),
+            pushed: Smooth::new(1.0, fs),
             phase: std::array::from_fn(|_| Bq::new(Kind::All, 16000.0, 0.8, fs)),
             // Conversor sem oversampling: os agudos caem ~3 dB no fim da faixa.
             roll: std::array::from_fn(|_| Bq::new(Kind::HighShelf(-3.0), 14000.0, 0.7, fs)),
@@ -488,8 +491,11 @@ impl Color {
         if dac_switching && dac < 0.002 {
             self.dac = fx.dac;
         }
+        // Reforçar os graves não pode virar distorção: a saturação enxerga o nível de antes do reforço.
+        let pushed = self.pushed.to(db(fx.bass_db.max(fx.treble_db).max(if fx.pultec { 5.0 } else { 0.0 }).clamp(0.0, 12.0)));
         [0, 1].map(|ch| {
-            let x = x[ch];
+            let input = x[ch];
+            let x = input / pushed;
             let y = match self.mode {
                 Saturation::Off => x,
                 // Válvula: curva torta, que cria harmônicos pares (o "quente").
@@ -503,7 +509,7 @@ impl Color {
                 }
             };
             // A curva torta desloca o centro da onda; tira o que sobrar de corrente contínua.
-            let y = x + mix * (y - self.dc[ch].run(y) - x);
+            let y = input + mix * ((y - self.dc[ch].run(y)) * pushed - input);
             let z = match self.dac {
                 Dac::Linear => y,
                 Dac::Minimum => self.phase[ch].run(y),

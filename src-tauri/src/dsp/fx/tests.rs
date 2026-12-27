@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsp::preset::{Band, FilterType};
 
 const FS: f64 = 48000.0;
 
@@ -106,8 +107,12 @@ fn tudo_junto_nao_explode() {
         space: Space::Theater, space_amount: 100.0, width: 200.0, bass_db: 12.0, treble_db: 12.0, clarity: 100.0, exciter: true, pultec: true,
         reverb: 100.0, saturation: Saturation::Triode, dac: Dac::Nos, air: true, dynamics: true, auto_gain: true, semitones: 5.0, a432: true,
     };
+    // São +17 dB só de graves: aqui o nível é livre, quem segura é o limiter, e nada pode ser cortado na saída.
     let y = play(&music(6.0), &fx);
-    assert!(y.iter().all(|s| s[0].abs() < 4.0 && s[1].abs() < 4.0));
+    let peak = y.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
+    assert!(peak < 10.0, "pico {peak}");
+    let h = heard(&loud_music(4.0), &stage::Job { fx, ..Default::default() });
+    assert!(h.clipped < 0.01, "{:.3}% cortado", h.clipped);
 }
 
 #[test]
@@ -295,5 +300,185 @@ fn race_ao_vivo_igual_ao_calculado() {
     for n in 0..200 {
         let y = c.run([if n == 0 { 1.0 } else { 0.0 }, 0.0], &Effects::default(), &race);
         assert!((y[0] - g * same[n]).abs() < 1e-6 && (y[1] - g * cross[n]).abs() < 1e-6, "amostra {n}: {y:?}");
+    }
+}
+
+/// Música alta de hoje: bumbo, baixo, chimbal e uma base cheia, já comprimida até perto de 0 dBFS.
+fn loud_music(secs: f64) -> Vec<[f64; 2]> {
+    let mut seed = 7u64;
+    let mut soft = Lp::new(1500.0, FS);
+    let mut low = Lp::new(60.0, FS);
+    (0..(secs * FS) as usize)
+        .map(|n| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let w = (seed >> 33) as f64 / (1u64 << 31) as f64 * 2.0 - 1.0;
+            let t = n as f64 / FS;
+            let s = |f: f64| (2.0 * PI * f * t).sin();
+            let (beat, off) = (t % 0.5, (t + 0.25) % 0.5);
+            let kick = 1.1 * (-beat * 14.0).exp() * (2.0 * PI * (50.0 * beat + 1.2 * (1.0 - (-beat * 40.0).exp()))).sin();
+            let bass = 0.35 * s(55.0) * (1.0 - (-beat * 12.0).exp());
+            let hat = 0.5 * (-off * 45.0).exp() * w;
+            let body = 0.18 * (s(220.0) + s(330.0) + s(440.0) + 0.7 * s(1320.0) + 0.5 * s(2640.0)) + 2.5 * low.run(w) + 0.5 * soft.run(w);
+            let side = 0.12 * (s(523.0) + s(3100.0));
+            [body + side, body - side].map(|b| 0.98 * (1.25 * (kick + bass + hat + b)).tanh())
+        })
+        .collect()
+}
+
+/// As curvas prontas da tela (src/dsp.ts): o teste acompanha o que o usuário recebe.
+fn curves() -> Vec<(String, Vec<Band>)> {
+    let ts = include_str!("../../../../src/dsp.ts");
+    let body = ts.split("const CURVES").nth(1).unwrap().split("};").next().unwrap();
+    let v: Vec<_> = body
+        .lines()
+        .filter(|l| l.contains(": [["))
+        .map(|l| {
+            let (name, rest) = l.split_once(": [[").unwrap();
+            let bands = rest.split("[").map(|b| {
+                let c: Vec<_> = b.split(']').next().unwrap().split(',').map(|x| x.trim().trim_matches('"')).collect();
+                let n = |i: usize| c[i].parse::<f64>().unwrap();
+                Band { kind: serde_json::from_value(serde_json::json!(c[0])).unwrap(), freq: n(1), gain_db: n(2), q: n(3), enabled: true }
+            });
+            (name.trim().trim_matches('"').to_owned(), bands.collect())
+        })
+        .collect();
+    assert!(v.len() >= 14, "curvas: {}", v.len());
+    v
+}
+
+/// O caminho inteiro até a saída, com o corte final do CamillaDSP.
+struct Heard {
+    /// % das amostras cortadas.
+    clipped: f64,
+    /// Quanto o volume de tudo balança por causa do limiter (dB, entre os 5% mais altos e os 5% mais baixos).
+    pumping: f64,
+    /// Redução típica (dB).
+    lower: f64,
+}
+fn heard(x: &[[f64; 2]], job: &stage::Job) -> Heard {
+    let (mut c, mut m, mut real, mut l) = (Chain::new(FS), limit::Meter::new(FS), limit::Meter::new(FS), limit::Limit::new(FS));
+    m.set(&job.after);
+    real.set(&job.after);
+    let mut out = limit::Meter::new(FS);
+    out.set(&limit::After { limit: true, ..job.after.clone() });
+    let on = job.active();
+    let (mut clipped, mut gains, mut total) = (0, vec![], 0);
+    let mut line = std::collections::VecDeque::from(vec![[0.0f64; 2]; 96]);
+    for (n, s) in x.iter().enumerate() {
+        let y = if on {
+            let y = c.run(*s, &job.fx, &job.race);
+            line.push_back(y);
+            let before = line.pop_front().unwrap();
+            let z = l.run(y, m.peak(y));
+            l.check(real.peak(z));
+            if n > 2 * FS as usize && n % 48 == 0 && before[0].abs() > 0.01 {
+                gains.push(-20.0 * (z[0] / before[0]).log10());
+            }
+            z
+        } else {
+            *s
+        };
+        let peak = out.peak(y);
+        if n > 2 * FS as usize {
+            total += 1;
+            clipped += (peak > db(-0.1)) as usize;
+        }
+    }
+    gains.sort_by(f64::total_cmp);
+    let at = |p: f64| if gains.is_empty() { 0.0 } else { gains[(p * (gains.len() - 1) as f64) as usize] };
+    Heard { clipped: 100.0 * clipped as f64 / total as f64, pumping: at(0.95) - at(0.05), lower: at(0.5) }
+}
+
+/// 27/12/2026: comparando com o Vértice. Com o volume no máximo, a música inteira afundava ~2,5 dB a cada batida
+/// (limiter), e a pré-amplificação e os passa-alta nem passavam pelo limiter: até 44% das amostras cortadas.
+#[test]
+fn nada_corta_a_onda_nem_balanca_o_volume() {
+    let x = loud_music(5.0);
+    let mut jobs: Vec<(String, stage::Job)> = vec![];
+    let after = |eq: Vec<Band>| limit::After { eq, ..Default::default() };
+    for (name, eq) in curves() {
+        jobs.push((name, stage::Job { after: after(eq), ..Default::default() }));
+    }
+    let band = |kind, freq, gain_db, q| after(vec![Band { kind, freq, gain_db, q, enabled: true }]);
+    jobs.push(("pré +6 dB".into(), stage::Job { after: limit::After { gain_db: 6.0, ..Default::default() }, ..Default::default() }));
+    jobs.push(("só corte".into(), stage::Job { after: band(FilterType::Peaking, 300.0, -6.0, 1.0), ..Default::default() }));
+    jobs.push(("passa-alta".into(), stage::Job { after: band(FilterType::Highpass, 80.0, 0.0, 0.7), ..Default::default() }));
+    let protection = crate::dsp::extras::Protection { enabled: true, subsonic_hz: 40.0, ultrasonic_hz: 18000.0 };
+    jobs.push(("proteção".into(), stage::Job { after: limit::After { correction: crate::dsp::extras::protection_bands(&protection), ..Default::default() }, ..Default::default() }));
+    for (name, fx) in all() {
+        jobs.push((format!("{name} {:?} {:?}", fx.space, fx.saturation), stage::Job { fx, ..Default::default() }));
+    }
+    let race = Ambiophonics { enabled: true, delay_us: 145.0, low_hz: 150.0, ..Default::default() };
+    jobs.push(("race".into(), stage::Job { race, ..Default::default() }));
+    std::thread::scope(|s| {
+        for part in jobs.chunks(jobs.len() / 4 + 1) {
+            let x = &x;
+            s.spawn(move || {
+                for (name, job) in part {
+                    let h = heard(x, job);
+                    eprintln!("{name:28} cortado {:6.3}%  balanço {:4.1} dB  redução {:4.1} dB", h.clipped, h.pumping, h.lower);
+                    assert!(job.active(), "{name} não passa pelo limiter");
+                    assert!(h.clipped < 0.01, "{name}: {:.3}% cortado", h.clipped);
+                    assert!(h.pumping < 2.0, "{name}: o volume balança {:.1} dB", h.pumping);
+                    assert!(h.lower < 6.0, "{name}: {:.1} dB mais baixo", h.lower);
+                }
+            });
+        }
+    });
+}
+
+/// Baixou o volume: a redução de antes some logo, em vez de a música subir aos poucos por 15 s.
+#[test]
+fn baixar_o_volume_solta_a_reducao() {
+    let x = loud_music(6.0);
+    let eq = vec![Band { kind: FilterType::Lowshelf, freq: 90.0, gain_db: 6.0, q: 0.7, enabled: true }];
+    let (mut m, mut l) = (limit::Meter::new(FS), limit::Limit::new(FS));
+    m.set(&limit::After { eq: eq.clone(), ..Default::default() });
+    let mut last = 0.0;
+    for (n, s) in x.iter().enumerate() {
+        if n == 3 * FS as usize {
+            assert!(last < 0.85, "deveria estar reduzindo: {last}");
+            m.set(&limit::After { eq: eq.clone(), gain_db: -12.0, ..Default::default() });
+            l.reset();
+        }
+        let y = l.run(*s, m.peak(*s));
+        if n >= 96 && x[n - 96][0].abs() > 0.05 {
+            last = y[0] / x[n - 96][0];
+        }
+    }
+    assert!(last > 0.97, "ainda reduzido: {last}");
+}
+
+/// Reforçar os graves antes da saturação a transformava em distorção.
+#[test]
+fn saturacao_nao_cresce_com_o_reforco_de_graves() {
+    let dirt = |bass_db: f64| {
+        let y = play(&tone(60.0, 0.5, 2.0), &Effects { bass_db, saturation: Saturation::Triode, ..Default::default() });
+        let y = &y[48000..];
+        (level(y, 0, 120.0) + level(y, 0, 180.0)) / level(y, 0, 60.0)
+    };
+    let (flat, boosted) = (dirt(0.0), dirt(9.0));
+    assert!(boosted < flat * 1.3, "harmônicos {flat:.3} → {boosted:.3}");
+}
+
+/// A curva pedida é a do Vértice: os 10 controles dela, com até 1 dB de diferença.
+#[test]
+fn v_shape_igual_a_do_vertice() {
+    let gain = |mut f: Vec<Bq>, freq: f64| {
+        let y: Vec<_> = tone(freq, 0.1, 1.0).iter().map(|s| [f.iter_mut().fold(s[0], |v, b| b.run(v)); 2]).collect();
+        20.0 * (rms(&y[24000..], 0) / rms(&tone(freq, 0.1, 1.0)[24000..], 0)).log10()
+    };
+    let freqs = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+    let theirs = [5.0, 4.0, 2.0, -1.0, -2.0, -1.0, 1.0, 3.0, 5.0, 6.0];
+    let (_, ours) = curves().into_iter().find(|c| c.0 == "Audiophile V-Shape").unwrap();
+    for f in freqs {
+        let a = gain(freqs.iter().zip(theirs).map(|(f, g)| Bq::new(Kind::Peak(g), *f, 1.25, FS)).collect(), f);
+        let kind = |b: &Band| match b.kind {
+            FilterType::Peaking => Kind::Peak(b.gain_db),
+            FilterType::Lowshelf => Kind::LowShelf(b.gain_db),
+            _ => Kind::HighShelf(b.gain_db),
+        };
+        let b = gain(ours.iter().map(|b| Bq::new(kind(b), b.freq, b.q, FS)).collect(), f);
+        assert!((a - b).abs() < 1.0, "{f} Hz: {a:.1} no Vértice, {b:.1} aqui");
     }
 }
