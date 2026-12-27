@@ -5,7 +5,7 @@ const tab = ref<"eq" | "fix" | "space" | "tone" | "master" | "output">("eq");
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { dsp, dspState, EQ_CURVES, eqCurve, FILTER_LABELS, hasGain, type Band, type DspStatus, type EqTarget, type FilterType, type Preset } from "../dsp";
+import { dsp, dspState, EQ_CURVES, eqCurve, FILTER_LABELS, hasGain, HEADPHONES, type Band, type DspStatus, type EqTarget, type FilterType, type Preset } from "../dsp";
 import { player } from "../player";
 import CableInstall from "./CableInstall.vue";
 import EqCurve from "./EqCurve.vue";
@@ -230,6 +230,9 @@ function resetPreset() {
         </optgroup>
         <optgroup label="Curvas prontas">
           <option v-for="c in EQ_CURVES" :key="c" :value="`c:${c}`">{{ c }}</option>
+        </optgroup>
+        <optgroup label="Curvas para fones (aproximadas)">
+          <option v-for="c in HEADPHONES" :key="c" :value="`c:${c}`">{{ c }}</option>
         </optgroup>
       </select>
       <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text-strong" @click="savePreset">Salvar como…</button>

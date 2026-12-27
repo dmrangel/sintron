@@ -327,22 +327,17 @@ fn loud_music(secs: f64) -> Vec<[f64; 2]> {
 
 /// As curvas prontas da tela (src/dsp.ts): o teste acompanha o que o usuário recebe.
 fn curves() -> Vec<(String, Vec<Band>)> {
-    let ts = include_str!("../../../../src/dsp.ts");
-    let body = ts.split("const CURVES").nth(1).unwrap().split("};").next().unwrap();
-    let v: Vec<_> = body
+    let v: Vec<_> = include_str!("../../../../src/dsp.ts")
         .lines()
-        .filter(|l| l.contains(": [["))
-        .map(|l| {
-            let (name, rest) = l.split_once(": [[").unwrap();
-            let bands = rest.split("[").map(|b| {
-                let c: Vec<_> = b.split(']').next().unwrap().split(',').map(|x| x.trim().trim_matches('"')).collect();
-                let n = |i: usize| c[i].parse::<f64>().unwrap();
-                Band { kind: serde_json::from_value(serde_json::json!(c[0])).unwrap(), freq: n(1), gain_db: n(2), q: n(3), enabled: true }
-            });
-            (name.trim().trim_matches('"').to_owned(), bands.collect())
+        .filter_map(|l| l.strip_prefix("  \"")?.strip_suffix("],")?.split_once("\": ["))
+        .map(|(name, gains)| {
+            let gains: Vec<f64> = gains.split(',').map(|g| g.trim().parse().unwrap()).collect();
+            assert_eq!(gains.len(), 10, "{name}");
+            let band = |(i, gain_db)| Band { kind: FilterType::Peaking, freq: 31.25 * 2f64.powi(i as i32), gain_db, q: 1.25, enabled: true };
+            (name.to_owned(), gains.into_iter().enumerate().map(band).collect())
         })
         .collect();
-    assert!(v.len() >= 14, "curvas: {}", v.len());
+    assert_eq!(v.len(), 24, "curvas");
     v
 }
 
@@ -420,7 +415,8 @@ fn nada_corta_a_onda_nem_balanca_o_volume() {
                     assert!(job.active(), "{name} não passa pelo limiter");
                     assert!(h.clipped < 0.01, "{name}: {:.3}% cortado", h.clipped);
                     assert!(h.pumping < 2.0, "{name}: o volume balança {:.1} dB", h.pumping);
-                    assert!(h.lower < 6.0, "{name}: {:.1} dB mais baixo", h.lower);
+                    // Nunca abaixa mais que o maior reforço da curva (+11 dB no "Sub-grave de cinema").
+                    assert!(h.lower < 11.0, "{name}: {:.1} dB mais baixo", h.lower);
                 }
             });
         }
@@ -459,26 +455,4 @@ fn saturacao_nao_cresce_com_o_reforco_de_graves() {
     };
     let (flat, boosted) = (dirt(0.0), dirt(9.0));
     assert!(boosted < flat * 1.3, "harmônicos {flat:.3} → {boosted:.3}");
-}
-
-/// A curva pedida é a do Vértice: os 10 controles dela, com até 1 dB de diferença.
-#[test]
-fn v_shape_igual_a_do_vertice() {
-    let gain = |mut f: Vec<Bq>, freq: f64| {
-        let y: Vec<_> = tone(freq, 0.1, 1.0).iter().map(|s| [f.iter_mut().fold(s[0], |v, b| b.run(v)); 2]).collect();
-        20.0 * (rms(&y[24000..], 0) / rms(&tone(freq, 0.1, 1.0)[24000..], 0)).log10()
-    };
-    let freqs = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
-    let theirs = [5.0, 4.0, 2.0, -1.0, -2.0, -1.0, 1.0, 3.0, 5.0, 6.0];
-    let (_, ours) = curves().into_iter().find(|c| c.0 == "Audiophile V-Shape").unwrap();
-    for f in freqs {
-        let a = gain(freqs.iter().zip(theirs).map(|(f, g)| Bq::new(Kind::Peak(g), *f, 1.25, FS)).collect(), f);
-        let kind = |b: &Band| match b.kind {
-            FilterType::Peaking => Kind::Peak(b.gain_db),
-            FilterType::Lowshelf => Kind::LowShelf(b.gain_db),
-            _ => Kind::HighShelf(b.gain_db),
-        };
-        let b = gain(ours.iter().map(|b| Bq::new(kind(b), b.freq, b.q, FS)).collect(), f);
-        assert!((a - b).abs() < 1.0, "{f} Hz: {a:.1} no Vértice, {b:.1} aqui");
-    }
 }

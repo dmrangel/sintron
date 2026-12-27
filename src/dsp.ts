@@ -72,27 +72,42 @@ type RaceSet = typeof OLD_RACE;
 export const sameRace = (a: RaceSet, b: RaceSet) =>
   a.delay_us === b.delay_us && a.attenuation_db === b.attenuation_db && a.low_hz === b.low_hz && a.high_hz === b.high_hz;
 
-/** Curvas prontas do equalizador: [tipo, Hz, dB, Q]. */
-type Curve = [FilterType, number, number, number][];
-const CURVES: Record<string, Curve> = {
-  "Mais graves": [["lowshelf", 90, 6, 0.7], ["peaking", 250, -1.5, 1]],
-  "Sub-grave de cinema": [["lowshelf", 55, 8, 0.8], ["peaking", 200, -2, 1], ["highshelf", 9000, 1.5, 0.7]],
-  Clássica: [["lowshelf", 100, 1, 0.7], ["peaking", 3000, -1, 0.8], ["highshelf", 9000, 2, 0.7]],
-  Dance: [["lowshelf", 80, 5, 0.8], ["peaking", 450, -2, 0.9], ["highshelf", 5000, 3.5, 0.7]],
-  Eletrônica: [["lowshelf", 70, 5.5, 0.8], ["peaking", 600, -1.5, 0.8], ["highshelf", 7000, 4, 0.7]],
-  "Hip-hop / trap": [["lowshelf", 65, 6, 0.8], ["peaking", 350, -2, 1], ["peaking", 3500, 1.5, 1], ["highshelf", 10000, 2, 0.7]],
-  Jazz: [["lowshelf", 110, 1.5, 0.7], ["peaking", 1200, 1.5, 0.6], ["highshelf", 9000, 1, 0.7]],
-  Metal: [["lowshelf", 90, 3.5, 0.8], ["peaking", 500, -3, 0.9], ["peaking", 3500, 2.5, 0.9], ["highshelf", 9000, 3, 0.7]],
-  Pop: [["lowshelf", 90, 2, 0.7], ["peaking", 2500, 2, 0.8], ["highshelf", 10000, 2, 0.7]],
-  Rock: [["lowshelf", 95, 3.5, 0.7], ["peaking", 550, -1.5, 0.9], ["highshelf", 4500, 2.5, 0.7]],
-  "Voz / podcast": [["highpass", 80, 0, 0.7], ["peaking", 250, -2, 1], ["peaking", 2500, 3.5, 0.8], ["highshelf", 10000, -1, 0.7]],
-  Acústico: [["lowshelf", 100, 1.5, 0.7], ["peaking", 2200, 1.5, 0.8], ["highshelf", 11000, 1.5, 0.7]],
-  Lounge: [["lowshelf", 90, 2.5, 0.7], ["peaking", 1500, 1, 0.7], ["highshelf", 8000, -1, 0.7]],
-  // A do Vértice (10 bandas, com autorização do autor) em 5; no lugar da nossa "Curva em V", que apagava a voz.
-  "Audiophile V-Shape": [["peaking", 30, 1, 0.4], ["lowshelf", 140, 5, 0.7], ["peaking", 500, -2.5, 0.6], ["peaking", 7600, 6, 0.4], ["highshelf", 15000, 4.5, 1.3]],
+/** Curvas prontas: as do Vértice, com autorização do autor. Ganho (dB) em 31, 62, 125, 250, 500 Hz, 1, 2, 4, 8 e 16 kHz. */
+const CURVES: Record<string, number[]> = {
+  "Mais graves": [7, 6, 5, 3, 1, 0, 0, 0, 0, 0],
+  "Sub-grave de cinema": [9, 7, 4, 1, -1, -1, 0, 1, 2, 2],
+  "Clássica": [1, 1, 1, 0, 0, 0, 1, 2, 2, 1],
+  "Dance": [5, 5, 3, 0, -2, -1, 2, 4, 5, 4],
+  "Eletrônica": [6, 5, 2, 0, -2, 0, 2, 4, 5, 5],
+  "Hip-hop / trap": [6, 5, 3, 1, -1, -1, 1, 2, 3, 4],
+  "Jazz": [2, 1, 0, 1, 2, 2, 2, 2, 1, 1],
+  "Metal": [5, 4, 2, -1, -2, 0, 3, 4, 5, 4],
+  "Pop": [2, 2, 1, 0, 1, 2, 2, 3, 3, 2],
+  "Rock": [4, 3, 2, 0, -1, 0, 2, 3, 4, 3],
+  "Voz / podcast": [-2, -1, 0, 1, 3, 4, 3, 2, 1, 0],
+  "Acústico": [2, 2, 1, 0, 1, 2, 2, 1, 1, 1],
+  "Lounge": [3, 2, 1, 0, 0, 1, 2, 2, 1, 1],
+  "Audiophile V-Shape": [5, 4, 2, -1, -2, -1, 1, 3, 5, 6],
+  "Studio Reference": [0, 1, 0, 0, 0, 1, 1, 1, 2, 1],
+};
+/** Aproximações de 10 pontos; a correção medida do fone (AutoEQ) é mais precisa. */
+const HEADPHONE_CURVES: Record<string, number[]> = {
+  "Harman IE 2019 (intra-auricular)": [6, 5, 3, 0, -1, 0, 3, 5, 3, 1],
+  "Harman Over-Ear 2018": [4, 4, 2, 0, -1, 1, 3, 4, 2, 1],
+  "Oratory1990": [2, 2, 1, 0, 0, 1, 2, 3, 2, 0],
+  "Sennheiser HD600/650": [5, 4, 2, 0, 0, 0, 1, 1, 2, 3],
+  "Sony WH-1000XM4/XM5": [-3, -4, -3, -1, 1, 2, 3, 2, 2, 1],
+  "AirPods Pro / Max": [3, 2, 1, 0, 0, 1, 2, 2, 3, 4],
+  "KZ / CCA Planar": [2, 1, 0, 1, 2, 1, -2, -4, -2, 1],
+  "Moondrop Blessing": [3, 2, 1, 0, 0, -1, 1, 2, 3, 2],
+  "Beyerdynamic DT990": [4, 3, 1, 0, 1, 1, 0, -5, -4, 0],
 };
 export const EQ_CURVES = Object.keys(CURVES);
-export const eqCurve = (name: string): Band[] => CURVES[name].map(([type, freq, gain_db, q]) => ({ type, freq, gain_db, q, enabled: true }));
+export const HEADPHONES = Object.keys(HEADPHONE_CURVES);
+export const eqCurve = (name: string): Band[] =>
+  (CURVES[name] ?? HEADPHONE_CURVES[name])
+    .map((gain_db, i) => ({ type: "peaking" as const, freq: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000][i], gain_db, q: 1.25, enabled: true }))
+    .filter((b) => b.gain_db !== 0);
 
 export interface Channels {
   balance: number;

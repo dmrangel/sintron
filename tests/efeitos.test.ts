@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 import EqPage from "../src/components/EqPage.vue";
-import { EQ_CURVES, eqCurve, type Preset } from "../src/dsp";
+import { EQ_CURVES, eqCurve, HEADPHONES, type Preset } from "../src/dsp";
 import { sumDb } from "../src/response";
 import { presetPlano } from "./preset";
 
@@ -95,5 +95,6 @@ test("uma seção por vez, e o menu marca as que estão em uso", async () => {
 
 test("curvas prontas cabem na tela do equalizador", () => {
   const freqs = Array.from({ length: 100 }, (_, i) => 20 * 1000 ** (i / 99));
-  for (const c of EQ_CURVES) expect(Math.max(...sumDb(eqCurve(c), freqs)), c).toBeLessThan(10);
+  expect(EQ_CURVES.length + HEADPHONES.length).toBe(24);
+  for (const c of [...EQ_CURVES, ...HEADPHONES]) expect(Math.max(...sumDb(eqCurve(c), freqs)), c).toBeLessThan(12);
 });
