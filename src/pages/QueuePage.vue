@@ -2,8 +2,8 @@
 import { computed, onUnmounted, reactive, watch } from "vue";
 import TrackList from "../components/TrackList.vue";
 import { attempt, lib, type Item } from "../library";
-import { djPlaying, player } from "../player";
-import { applyOrder } from "../queue";
+import { api, djPlaying, player } from "../player";
+import { applyOrder, playFromQueue } from "../queue";
 
 const s = reactive({ current: null as Item | null, next: [] as Item[], loading: true, error: "" });
 // Enquanto o usuário segura ou acabou de mover uma música, a resposta do Spotify não pode trocar a lista.
@@ -42,6 +42,8 @@ const loadSoon = () => {
 };
 watch(() => player.state?.track?.uri, loadSoon);
 
+/** A música atual só pausa e continua: tocá-la de novo sozinha apagaria a fila. */
+const toggle = () => (player.state?.paused ? api.resume() : api.pause());
 const movable = computed(() => !djPlaying() && !!player.state?.active && !!player.state.track && s.next.length > 1);
 let applyTimer = 0;
 function grab() {
@@ -95,11 +97,11 @@ onUnmounted(() => {
   <template v-else>
     <template v-if="s.current">
       <h2 class="mb-2 font-semibold text-app-text-muted">Tocando agora</h2>
-      <TrackList :items="[s.current]" />
+      <TrackList :items="[s.current]" :play-item="toggle" />
     </template>
     <h2 class="mt-6 mb-2 font-semibold text-app-text-muted">A seguir</h2>
     <p v-if="djPlaying()" class="mb-2 text-sm text-app-text-muted">O DJ escolhe a ordem. Para mudar a seleção, use o botão do DJ na barra de baixo.</p>
-    <TrackList :items="s.next" :movable="movable" @grab="grab" @move="move" @drop="drop" />
+    <TrackList :items="s.next" :play-item="(i) => playFromQueue(s.next, i)" :movable="movable" @grab="grab" @move="move" @drop="drop" />
     <p v-if="!s.next.length" class="text-sm text-app-text-muted">A fila está vazia.</p>
   </template>
 </template>

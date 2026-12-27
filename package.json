@@ -8,6 +8,7 @@
     "build": "vite build",
     "tauri": "tauri",
     "test": "vitest run",
+    "test:externos": "vitest run --config vitest.externos.ts",
     "typecheck": "npx --yes -p vue-tsc@3 -p typescript@5.9 vue-tsc --noEmit"
   },
   "dependencies": {

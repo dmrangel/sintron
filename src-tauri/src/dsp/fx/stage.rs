@@ -23,30 +23,26 @@ pub struct Job {
 }
 
 impl Job {
-    /// Precisa passar por aqui? Reforço de equalizador também conta: é este limiter que o segura sem distorcer.
+    /// Precisa passar por aqui? Tudo que pode passar do teto conta: é este limiter que o segura sem distorcer.
+    /// Só não depende do volume, que muda sem passar por aqui de novo.
+    /// Filtro que só tira também: mexer na fase aumenta o pico (um passa-alta cortava 0,4% do som).
     pub fn active(&self) -> bool {
-        let boost = self.after.correction.iter().chain(&self.after.eq).filter(|b| b.enabled && b.kind.has_gain()).map(|b| b.gain_db).fold(0.0, f64::max);
-        self.fx.active() || self.race.enabled || (self.after.limit && boost > 0.05)
+        let filter = self.after.correction.iter().chain(&self.after.eq).any(|b| b.enabled && (!b.kind.has_gain() || b.gain_db.abs() > 0.05));
+        self.fx.active() || self.race.enabled || (self.after.limit && (filter || self.after.preamp_db > 0.0))
     }
 }
 
 /// Termina sozinha quando o CamillaDSP fecha (a escrita falha).
-pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rate: u32, on_error: impl Fn(String) + Send + 'static) {
+pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rate: u32, on_error: impl Fn(Option<String>) + Send + 'static) {
     std::thread::spawn(move || {
         let _priority = Priority::audio();
         let mut work = Work { chain: Chain::new(rate as f64), limit: Limit::new(rate as f64), meter: Meter::new(rate as f64), real: Meter::new(rate as f64), job: Job::default(), shared: fx, bytes: vec![] };
-        let mut last = String::new();
+        let mut notice = Notice { last: None, tell: on_error };
         loop {
-            match capture(&mut out, &mut work, &device, rate) {
+            match capture(&mut out, &mut work, &device, rate, || notice.now(None)) {
                 Ok(()) => return,
                 // O cabo sumiu ou mudou de formato: avisa uma vez e tenta de novo.
-                Err(e) => {
-                    let e = format!("captura do cabo: {}", e.message());
-                    if e != last {
-                        on_error(e.clone());
-                        last = e;
-                    }
-                }
+                Err(e) => notice.now(Some(format!("captura do cabo: {}", e.message()))),
             }
             // Sem o cabo, silêncio: o CamillaDSP não fica preso esperando a entrada.
             if work.send(&mut out, &vec![0.0; rate as usize / 2 * 2]).is_err() {
@@ -55,6 +51,20 @@ pub fn run(mut out: impl Write + Send + 'static, fx: Shared, device: String, rat
             std::thread::sleep(Duration::from_millis(500));
         }
     });
+}
+
+/// Avisa só quando muda: um erro novo, ou None quando a captura volta.
+struct Notice<F: Fn(Option<String>)> {
+    last: Option<String>,
+    tell: F,
+}
+impl<F: Fn(Option<String>)> Notice<F> {
+    fn now(&mut self, error: Option<String>) {
+        if error != self.last {
+            self.last.clone_from(&error);
+            (self.tell)(error);
+        }
+    }
 }
 
 struct Work {
@@ -126,8 +136,11 @@ impl Drop for Event {
 }
 
 /// Ok = o CamillaDSP fechou; Err = a captura falhou.
-fn capture(out: &mut impl Write, work: &mut Work, device: &str, rate: u32) -> windows::core::Result<()> {
-    listen(device, rate, |samples| work.send(out, samples).is_ok())
+fn capture(out: &mut impl Write, work: &mut Work, device: &str, rate: u32, mut heard: impl FnMut()) -> windows::core::Result<()> {
+    listen(device, rate, |samples| {
+        heard();
+        work.send(out, samples).is_ok()
+    })
 }
 
 /// Entrega o som de `device` (estéreo intercalado) a cada pacote, até `on` devolver false. Também usado por vis.rs.
@@ -216,6 +229,25 @@ mod tests {
         }
     }
 
+    /// O volume muda sem reabrir o caminho do som: a pré-amplificação conta mesmo com ele baixo.
+    /// 27/12/2026: o erro da captura ficava na tela para sempre, mesmo com o som já de volta.
+    #[test]
+    fn erro_da_captura_some_quando_ela_volta() {
+        let told = std::cell::RefCell::new(vec![]);
+        let mut n = Notice { last: None, tell: |e| told.borrow_mut().push(e) };
+        let e = || Some("sumiu".to_string());
+        for now in [None, e(), e(), None, None, e()] {
+            n.now(now);
+        }
+        assert_eq!(*told.borrow(), [e(), None, e()]);
+    }
+
+    #[test]
+    fn preamplificacao_passa_pelo_limiter_em_qualquer_volume() {
+        assert!(Job { after: After { gain_db: -20.0, preamp_db: 6.0, ..Default::default() }, ..Default::default() }.active());
+        assert!(!Job { after: After { gain_db: -20.0, ..Default::default() }, ..Default::default() }.active());
+    }
+
     #[test]
     fn thread_do_som_tem_prioridade() {
         use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
@@ -297,7 +329,7 @@ mod tests {
         cmd.arg("-p").arg("12351").arg(&file).stdin(Stdio::piped()).stdout(Stdio::null());
         let mut proc = crate::procjob::Managed::spawn(&mut cmd).unwrap();
         let fx = Shared::default();
-        run(proc.child.stdin.take().unwrap(), fx.clone(), d.capture_device.clone(), 48000, |e| panic!("{e}"));
+        run(proc.child.stdin.take().unwrap(), fx.clone(), d.capture_device.clone(), 48000, |e| panic!("{e:?}"));
         let (on, stop) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
         play_tone(on.clone(), stop.clone());
         std::thread::sleep(Duration::from_secs(2));

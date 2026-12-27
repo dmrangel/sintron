@@ -14,6 +14,8 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   commit da correção: `npm test` (UI, em tests/), `cargo test` (src-tauri) ou, se depende de janela ou
   processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca; --midia toca ~10 s de música).
   Antes de cada commit: `npm test`, `npm run typecheck` e `cargo test`.
+  TESTES.md lista cada parte, o que se confere e onde: arquivo ou teste novo entra lá (tests/lista.test.ts cobra). Preset mudou de
+  formato: `SINTRON_ATUALIZA=1 cargo test preset_igual` refaz tests/preset.json. Mexeu na Web API: `npm run test:externos`.
 - Nunca implementar download, cache offline ou gravação de faixas. A captura do VB-CABLE é só
   para o DSP; nada de áudio vai para disco.
 - Visualizador (vis.rs, visualizer.ts, light.ts em WebGL2): pedido do usuário em 23/12/2026, que antes não queria. A política do Spotify (III.6 e
@@ -36,7 +38,9 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - Toolchain Rust: MSVC. Shell para pipes binários: cmd ou PowerShell 7+, nunca PowerShell 5.
 - Efeitos que o CamillaDSP não faz (saturação, ambiência, tom, auto-gain…) ficam em src-tauri/src/dsp/fx/: o Sintron captura o
   cabo, processa e escreve na entrada padrão do CamillaDSP. Só entra no caminho quando algum é ligado. Mesma lista de efeitos do
-  Vértice (sem licença: nunca copiar código de lá).
+  Vértice (github.com/skoolag3/VerticePlayerPC): o autor autorizou usar tudo (dito pelo usuário em 27/12/2026).
+- Tudo que pode passar de 0 dBFS (reforço, pré-amplificação, qualquer filtro) tem de contar em Job::active e no Meter (fx/limit.rs):
+  o Limiter do CamillaDSP corta a onda. fx/tests.rs mede cada curva e efeito com música alta.
 - Modo sem Premium (appmode.rs): o aplicativo oficial do Spotify toca e o Sintron só equaliza e controla pelo Windows.
   Os anúncios passam como vêm: nunca silenciar, pular ou detectar.
   route.rs manda o som dele para o cabo sozinho e devolve ao sair do modo ou fechar o app.

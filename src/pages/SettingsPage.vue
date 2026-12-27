@@ -11,7 +11,7 @@ import { shown } from "../visualizer";
 
 const uri = ref("");
 async function playUri() {
-  if (!(await attempt(() => api.playUri(uri.value), "Tocando"))) return;
+  if (!(await attempt(() => api.playUri(uri.value), player.state?.external ? "Aberto no Spotify" : "Tocando"))) return;
   uri.value = "";
   setSource([]);
 }

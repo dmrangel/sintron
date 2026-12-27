@@ -10,7 +10,7 @@ import { setSource } from "../queue";
 
 const props = defineProps<{ id: string; artist: string }>();
 // Cada página gasta ~11 da cota do Spotify (ele conta álbum por álbum): vale até fechar o app.
-const { s, more } = usePaged(`artist-songs:${props.id}`, (o) => artistSongs(props.id, o), Infinity);
+const { s, more, fill } = usePaged(`artist-songs:${props.id}`, (o) => artistSongs(props.id, o), Infinity);
 // O single costuma repetir a faixa do álbum.
 const view = reactive({ ...toRefs(s), items: computed(() => unique(s.items)) });
 const { q, active, items } = useFilter(view, more);
@@ -22,8 +22,9 @@ const status = computed(() => {
 });
 
 function playAll() {
-  const uris = view.items.filter((t) => t.playable).map((t) => t.uri);
   attempt(async () => {
+    await fill();
+    const uris = view.items.filter((t) => t.playable).map((t) => t.uri);
     await lib.playTracks(uris.slice(0, 100));
     setSource(uris, view.items);
   });
@@ -43,6 +44,6 @@ function playAll() {
     </button>
   </header>
   <FilterInput v-model="q" label="Buscar neste artista" :status="status" />
-  <TrackList :items="items" :all="view.items" />
+  <TrackList :items="items" :all="view.items" :fill="fill" />
   <LoadMore v-if="!active || s.error" :state="s" @more="more" />
 </template>

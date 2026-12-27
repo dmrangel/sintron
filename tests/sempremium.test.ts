@@ -6,12 +6,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (n: string, f: (e: { payload: unknown }) => void) => ((listeners[n] = f), () => {}) }));
 
 import App from "../src/App.vue";
+import { dsp } from "../src/dsp";
 import { nav } from "../src/library";
 import { player } from "../src/player";
 import { presetPlano } from "./preset";
 
 let on: boolean;
 let clientId: string | null = null;
+let cable: boolean | undefined;
 let w: VueWrapper;
 const names = () => invoke.mock.calls.map((c) => c[0] as string);
 const button = (text: string) => w.findAll("button").find((b) => b.text() === text);
@@ -25,8 +27,9 @@ beforeEach(async () => {
     if (cmd === "app_status") return { client_id: clientId, logged_in: false, device_ready: false, needs_relogin: false, redirect_uri: "", app_mode: on };
     if (cmd === "set_app_mode") on = a.on;
     if (cmd === "dsp_get") return { enabled: true, volume: 100, preset: presetPlano() };
-    if (cmd === "dsp_status") return { running: true };
+    if (cmd === "dsp_status") return { running: true, cable };
     if (cmd === "preset_list") return [];
+    if (cmd === "cable_installed") return !!cable;
   });
   w = mount(App, { attachTo: document.body });
   await flushPromises();
@@ -81,4 +84,30 @@ test("dá para trocar um Client ID errado", async () => {
   await button("Entrar")!.trigger("click");
   await flushPromises();
   expect(invoke).toHaveBeenCalledWith("set_client_id", { clientId: "a".repeat(32) });
+});
+
+// 27/12/2026: com o Spotify fechado, a primeira notícia se perdia e a tela agia como no modo Premium.
+test("com o Spotify fechado a tela já sabe o modo: sem aleatório, repetir nem busca", async () => {
+  await button("Usar com o aplicativo do Spotify")!.trigger("click");
+  await flushPromises();
+  expect(w.find("[aria-label=Aleatório]").exists()).toBe(false);
+  expect(w.find("[aria-label=Repetir]").exists()).toBe(false);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+  expect(nav.stack.map((r) => r.name)).toEqual(["eq"]);
+});
+
+test("sem o cabo o volume não finge funcionar", async () => {
+  await button("Usar com o aplicativo do Spotify")!.trigger("click");
+  await flushPromises();
+  const volume = () => w.get("footer [aria-label=Volume]").attributes("disabled");
+  cable = true;
+  await dsp.status();
+  await flushPromises();
+  expect(volume()).toBeUndefined();
+  cable = false;
+  await dsp.status();
+  await flushPromises();
+  expect(volume()).toBeDefined();
+  cable = undefined;
+  await dsp.status();
 });

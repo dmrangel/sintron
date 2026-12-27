@@ -4,6 +4,7 @@
 //! - Loudness adaptativo: filtro Loudness ligado ao volume principal (fader Main).
 //! O volume principal do CamillaDSP existe sempre (SetVolume / -g), sem filtro no pipeline.
 
+use super::preset::{Band, FilterType};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -43,17 +44,36 @@ impl Default for Protection {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedLoudness")]
 pub struct Loudness {
     pub enabled: bool,
-    /// Volume (dB) a partir do qual não há compensação; abaixo dele graves/agudos sobem.
-    pub reference_level_db: f64,
+    /// Volume do app (%) abaixo do qual graves e agudos sobem; o reforço fica completo 20 dB abaixo dele.
+    pub below_percent: f64,
     pub low_boost_db: f64,
     pub high_boost_db: f64,
 }
 
+/// Até 27/12/2026 era `reference_level_db`, e a de fábrica (-25 dB = 24% do volume) fazia o loudness nunca agir.
+/// Quem escolheu outra continua com a sua.
+#[derive(Deserialize)]
+struct SavedLoudness {
+    enabled: bool,
+    below_percent: Option<f64>,
+    reference_level_db: Option<f64>,
+    low_boost_db: f64,
+    high_boost_db: f64,
+}
+
+impl From<SavedLoudness> for Loudness {
+    fn from(s: SavedLoudness) -> Self {
+        let old = s.reference_level_db.filter(|db| *db != -25.0).map(|db| (100.0 * 10f64.powf(db / 40.0)).round());
+        Self { enabled: s.enabled, below_percent: s.below_percent.or(old).unwrap_or(100.0).clamp(5.0, 100.0), low_boost_db: s.low_boost_db, high_boost_db: s.high_boost_db }
+    }
+}
+
 impl Default for Loudness {
     fn default() -> Self {
-        Self { enabled: false, reference_level_db: -25.0, low_boost_db: 10.0, high_boost_db: 7.0 }
+        Self { enabled: false, below_percent: 100.0, low_boost_db: 10.0, high_boost_db: 7.0 }
     }
 }
 
@@ -109,12 +129,28 @@ pub fn protection_and_loudness(p: &Protection, l: &Loudness, filters: &mut Map<S
         filters.insert(
             "loudness".into(),
             json!({ "type": "Loudness", "parameters": {
-                "reference_level": l.reference_level_db, "low_boost": l.low_boost_db, "high_boost": l.high_boost_db,
+                "reference_level": percent_to_db(l.below_percent), "low_boost": l.low_boost_db, "high_boost": l.high_boost_db,
                 "fader": "Main", "attenuate_mid": false } }),
         );
         names.push("loudness".into());
     }
     names
+}
+
+/// A proteção como biquads, para o limiter dos efeitos medir o pico que ela deixa (Butterworth de 4ª ordem = dois).
+pub fn protection_bands(p: &Protection) -> Vec<Band> {
+    let cut = |kind, freq: f64| [0.5412, 1.3066].map(|q| Band { kind, freq, gain_db: 0.0, q, enabled: p.enabled && freq > 0.0 });
+    [cut(FilterType::Highpass, p.subsonic_hz), cut(FilterType::Lowpass, p.ultrasonic_hz)].concat().into_iter().filter(|b| b.enabled).collect()
+}
+
+/// O reforço que o CamillaDSP 4.1.3 faz neste volume (filters/loudness.rs), para o limiter dos efeitos medir o pico.
+pub fn loudness_bands(l: &Loudness, volume_db: f64) -> Vec<Band> {
+    let part = ((percent_to_db(l.below_percent) - volume_db) / 20.0).clamp(0.0, 1.0);
+    if !l.enabled || part == 0.0 {
+        return vec![];
+    }
+    let shelf = |kind, freq, boost: f64| Band { kind, freq, gain_db: part * boost, q: std::f64::consts::FRAC_1_SQRT_2, enabled: true };
+    vec![shelf(FilterType::Lowshelf, 70.0, l.low_boost_db), shelf(FilterType::Highshelf, 3500.0, l.high_boost_db)]
 }
 
 /// Volume do app (0–100 na UI) → dB do volume principal do CamillaDSP. Curva quadrática:
@@ -144,5 +180,25 @@ mod tests {
         let (l, r) = per_channel(&Channels { balance: 0.5, ..Default::default() }, &mut f);
         assert_eq!((l.len(), r.len()), (1, 0), "balanço à direita atenua só a esquerda");
         assert!((f["ch0_gain"]["parameters"]["gain"].as_f64().unwrap() + 6.02).abs() < 0.01);
+    }
+
+    /// 27/12/2026: "o loudness adaptativo não funciona". Só agia abaixo de 24% do volume.
+    #[test]
+    fn loudness_age_no_volume_normal() {
+        let boost = |l: &Loudness, percent: f64| loudness_bands(&Loudness { enabled: true, ..l.clone() }, percent_to_db(percent)).first().map_or(0.0, |b| b.gain_db);
+        let l = Loudness::default();
+        assert_eq!(boost(&l, 100.0), 0.0);
+        assert!(boost(&l, 60.0) > 4.0 && boost(&l, 50.0) > 5.5 && boost(&l, 30.0) > 9.9);
+        // O ajuste de fábrica antigo, salvo no computador, passa a agir; o escolhido pelo usuário fica.
+        let saved = |db: f64| serde_json::from_value::<Loudness>(json!({ "enabled": true, "reference_level_db": db, "low_boost_db": 10.0, "high_boost_db": 7.0 })).unwrap();
+        assert_eq!(saved(-25.0).below_percent, 100.0);
+        assert_eq!(saved(-12.0).below_percent, 50.0);
+        let again: Loudness = serde_json::from_value(serde_json::to_value(saved(-12.0)).unwrap()).unwrap();
+        assert_eq!(again, saved(-12.0));
+        // Sozinho nunca passa do teto: sobe no máximo o que o volume desceu.
+        let max = Loudness { low_boost_db: 20.0, ..l };
+        for p in 5..100 {
+            assert!(boost(&max, p as f64) <= -percent_to_db(p as f64) + 1e-9);
+        }
     }
 }

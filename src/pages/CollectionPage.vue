@@ -6,7 +6,7 @@ import Icon from "../components/Icon.vue";
 import LikeButton from "../components/LikeButton.vue";
 import LoadMore from "../components/LoadMore.vue";
 import TrackList from "../components/TrackList.vue";
-import { attempt, canSave, checkLikes, go, lib, notify, songOf, useFilter, usePaged, type CollectionRoute, type Item } from "../library";
+import { attempt, canSave, checkLikes, go, lib, likes, notify, songOf, useFilter, usePaged, type CollectionRoute, type Item } from "../library";
 import { LIKED_ORIGIN, setSource } from "../queue";
 import { contextOrigin, playSmart } from "../smart";
 
@@ -14,7 +14,7 @@ const props = defineProps<{ route: CollectionRoute }>();
 const r = props.route;
 const info = ref<Item | null>(r.name === "playlist" ? r.item : null);
 
-const { s, more } =
+const { s, more, fill } =
   r.name === "playlist"
     ? usePaged(`playlist:${r.item.id}`, (o) => lib.playlistItems(r.item.id, o))
     : r.name === "album"
@@ -22,15 +22,16 @@ const { s, more } =
           const d = await lib.album(r.id, o);
           return { ...d.page, info: d.info };
         })
-      : usePaged("liked", lib.liked);
+      : usePaged("liked", lib.liked, undefined, (items) => items.filter((i) => likes.get(i.uri) === false).length);
 
 const head = computed(() => info.value ?? s.info ?? null);
 const title = computed(() => (r.name === "liked" ? "Músicas curtidas" : (head.value?.name ?? "")));
 const context = computed(() => (r.name === "liked" ? undefined : head.value?.uri));
 
 function playAll() {
-  const uris = s.items.filter((t) => t.playable).map((t) => t.uri);
   attempt(async () => {
+    if (!context.value) await fill();
+    const uris = s.items.filter((t) => t.playable).map((t) => t.uri);
     await (context.value ? lib.playContext(context.value) : lib.playTracks(uris.slice(0, 100)));
     setSource(uris, s.items, r.name === "liked" ? LIKED_ORIGIN : undefined);
   });
@@ -94,6 +95,6 @@ watch(savable, (i) => i && checkLikes([songOf(i)]), { immediate: true });
     </div>
   </header>
   <FilterInput v-model="q" :label="r.name === 'liked' ? 'Buscar nas curtidas' : r.name === 'album' ? 'Buscar neste álbum' : 'Buscar nesta playlist'" :status="status" />
-  <TrackList :items="items" :all="s.items" :context="context" :hide-album="r.name === 'album'" :all-liked="r.name === 'liked'" />
+  <TrackList :items="items" :all="s.items" :context="context" :fill="context ? undefined : fill" :hide-album="r.name === 'album'" :all-liked="r.name === 'liked'" />
   <LoadMore v-if="!active || s.error" :state="s" @more="more" />
 </template>

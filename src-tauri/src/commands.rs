@@ -26,6 +26,7 @@ pub struct Status {
 
 #[tauri::command]
 pub fn app_status(state: State<'_, AppState>) -> Status {
+    appmode::tell_again();
     Status {
         client_id: state.client_id(),
         logged_in: state.spotify.logged_in(),
@@ -57,8 +58,10 @@ pub fn open_spotify_dashboard() -> Result<(), String> {
 
 /// Liga ou desliga o modo sem Premium. Só na tela de entrada, com a conta desconectada: o player nunca está aberto.
 #[tauri::command]
-pub fn set_app_mode(app: AppHandle, on: bool) -> Result<(), String> {
+pub async fn set_app_mode(app: AppHandle, on: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
+    // Um login ainda esperando no navegador abriria o outro player por cima deste modo.
+    state.spotify.cancel_login();
     {
         let mut cfg = state.config.lock().unwrap();
         cfg.app_mode = on;
@@ -67,6 +70,7 @@ pub fn set_app_mode(app: AppHandle, on: bool) -> Result<(), String> {
     if !on {
         crate::desktop::on_state(&app, &Value::Null);
     }
+    appmode::tell_again();
     Ok(())
 }
 
@@ -85,12 +89,26 @@ pub async fn login(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn logout(app: AppHandle) {
-    player::stop_edge(&app);
-    let state = app.state::<AppState>();
-    state.spotify.logout();
-    *state.device_id.lock().unwrap() = None;
-    crate::desktop::on_state(&app, &Value::Null);
+pub async fn logout(app: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        app.state::<AppState>().spotify.logout();
+        end_session(&app);
+        Ok(())
+    })
+    .await
+}
+
+fn end_session(app: &AppHandle) {
+    player::stop_edge(app);
+    *app.state::<AppState>().device_id.lock().unwrap() = None;
+    crate::desktop::on_state(app, &Value::Null);
+}
+
+/// O login venceu: fecha o player, que ficaria preso sem token, e a tela volta para a entrada.
+pub fn session_expired(app: &AppHandle) {
+    use tauri::Emitter;
+    end_session(app);
+    let _ = app.emit("logged-out", ());
 }
 
 /// O comando vai para o aplicativo do Spotify no modo sem Premium; senão, para o player pela Web API.

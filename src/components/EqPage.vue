@@ -5,7 +5,7 @@ const tab = ref<"eq" | "fix" | "space" | "tone" | "master" | "output">("eq");
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { dsp, dspState, EQ_CURVES, eqCurve, FILTER_LABELS, hasGain, type Band, type DspStatus, type EqTarget, type FilterType, type Preset } from "../dsp";
+import { dsp, dspState, EQ_CURVES, eqCurve, FILTER_LABELS, hasGain, HEADPHONES, typed, type Band, type DspStatus, type EqTarget, type FilterType, type Preset } from "../dsp";
 import { player } from "../player";
 import CableInstall from "./CableInstall.vue";
 import EqCurve from "./EqCurve.vue";
@@ -24,17 +24,32 @@ const info = ref("");
 const autoeqText = ref("");
 const autoeqName = ref("");
 const showAutoeq = ref(false);
-const silentSince = ref<number | null>(null);
+
+/** Saiu da tela: quem ainda espera resposta não pode agendar outra volta. */
+let gone = false;
 
 onMounted(async () => {
-  const s = await dsp.get();
-  preset.value = s.preset;
-  presets.value = await dsp.presetList();
+  try {
+    const s = await dsp.get();
+    preset.value = s.preset;
+    presets.value = await dsp.presetList();
+    if (presets.value.includes(s.preset.name)) remember(await dsp.presetLoad(s.preset.name));
+  } catch (e) {
+    error.value = String(e);
+  }
   poll();
 });
 
+/** O preset salvo de onde veio o atual: diz se algo mudou desde então. */
+const saved = ref({ name: "", json: "" });
+const remember = (p: Preset) => (saved.value = { name: p.name, json: JSON.stringify(p) });
+const isSaved = computed(() => !!preset.value && saved.value.name === preset.value.name && presets.value.includes(saved.value.name));
+const modified = computed(() => isSaved.value && JSON.stringify(preset.value) !== saved.value.json);
+
 // Estado do CamillaDSP a cada 500 ms (nível de sinal, clipping, erros).
 let pollTimer = 0;
+let silentSince: number | null = null;
+const routingProblem = ref(false);
 async function poll() {
   try {
     status.value = await dsp.status();
@@ -44,13 +59,16 @@ async function poll() {
   // Aviso de roteamento: tocando há > 4 s e nada chegando no cabo.
   const playing = player.state?.active && !player.state.paused;
   const silent = (status.value?.capture_rms ?? [-1000]).every((v) => v < -90);
-  if (playing && silent) silentSince.value ??= Date.now();
-  else silentSince.value = null;
-  pollTimer = window.setTimeout(poll, 500);
+  if (playing && silent) silentSince ??= Date.now();
+  else silentSince = null;
+  routingProblem.value = silentSince !== null && Date.now() - silentSince > 4000;
+  if (!gone) pollTimer = window.setTimeout(poll, 500);
 }
-onUnmounted(() => clearTimeout(pollTimer));
+onUnmounted(() => {
+  gone = true;
+  clearTimeout(pollTimer);
+});
 
-const routingProblem = computed(() => silentSince.value !== null && Date.now() - silentSince.value > 4000);
 const level = (rms: number[] | null | undefined) => Math.max(-60, Math.max(...(rms ?? [-1000])));
 
 // Aplica ao vivo com intervalo mínimo (o CamillaDSP limita a taxa de SetConfigJson).
@@ -84,8 +102,11 @@ function apply() {
 async function toggleEnabled() {
   try {
     await dsp.setEnabled(!enabled.value);
+    error.value = "";
   } catch (e) {
     error.value = String(e);
+    // O pedido pode ter sido guardado mesmo sem o CamillaDSP responder: o botão mostra o que vale.
+    await dsp.get().catch(() => {});
   }
 }
 
@@ -109,7 +130,7 @@ async function importAutoeq() {
     const name = autoeqName.value.trim() || "AutoEQ";
     preset.value!.correction = await dsp.parseAutoeq(name, autoeqText.value);
     showAutoeq.value = false;
-    autoeqText.value = "";
+    autoeqText.value = autoeqName.value = "";
     info.value = `Correção "${name}" importada (${preset.value!.correction.filters.length} filtros)`;
     apply();
   } catch (e) {
@@ -120,17 +141,18 @@ async function loadAutoeqFile(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0];
   if (!file) return;
   autoeqText.value = await file.text();
-  autoeqName.value ||= file.name.replace(/ ParametricEQ\.txt$|\.txt$/i, "");
+  autoeqName.value = file.name.replace(/ ParametricEQ\.txt$|\.txt$/i, "");
 }
 
 async function savePreset() {
   const name = window.prompt("Nome do preset:", preset.value?.name ?? "");
   if (!name || !preset.value) return;
   try {
-    preset.value.name = name;
-    await dsp.presetSave(preset.value, name);
+    // O nome do arquivo não aceita / : ? e outros: vale o que foi gravado.
+    preset.value.name = await dsp.presetSave(preset.value, name);
+    remember(preset.value);
     presets.value = await dsp.presetList();
-    info.value = `Preset "${name}" salvo`;
+    info.value = `Preset "${preset.value.name}" salvo`;
     apply();
   } catch (e) {
     error.value = String(e);
@@ -175,6 +197,7 @@ function useCurve(name: string) {
   if (!preset.value) return;
   preset.value.name = name;
   preset.value.filters = eqCurve(name);
+  saved.value = { name: "", json: "" };
   selected.value = -1;
   info.value = `Curva "${name}" aplicada`;
   apply();
@@ -189,6 +212,7 @@ async function loadPreset(name: string) {
   if (!name) return;
   try {
     preset.value = await dsp.presetLoad(name);
+    remember(preset.value);
     info.value = `Preset "${name}" carregado`;
     apply();
   } catch (e) {
@@ -197,14 +221,24 @@ async function loadPreset(name: string) {
 }
 async function deletePreset() {
   const name = preset.value?.name;
-  if (!name || !presets.value.includes(name) || !window.confirm(`Apagar o preset "${name}"?`)) return;
-  await dsp.presetDelete(name);
-  presets.value = await dsp.presetList();
+  if (!isSaved.value || !window.confirm(`Apagar o preset "${name}"?`)) return;
+  try {
+    await dsp.presetDelete(name!);
+    presets.value = await dsp.presetList();
+  } catch (e) {
+    error.value = String(e);
+  }
 }
-function resetPreset() {
-  if (!preset.value) return;
-  preset.value = { ...preset.value, name: "Plano", preamp_db: 0, filters: [], correction: null };
-  apply();
+/** Volta tudo ao neutro: efeitos, espaço e canais também. */
+async function resetPreset() {
+  try {
+    preset.value = await dsp.presetFlat();
+    selected.value = -1;
+    info.value = "";
+    apply();
+  } catch (e) {
+    error.value = String(e);
+  }
 }
 </script>
 
@@ -221,19 +255,22 @@ function resetPreset() {
       </button>
       <select
         class="rounded-app border border-app-border bg-app-panel px-3 py-2 text-app-text-strong"
-        :value="presets.includes(preset.name) ? `p:${preset.name}` : ''"
+        :value="isSaved && !modified ? `p:${preset.name}` : ''"
         @change="pickPreset(($event.target as HTMLSelectElement).value)"
       >
-        <option value="" disabled>{{ preset.name }} (não salvo)</option>
+        <option value="" disabled>{{ preset.name }} ({{ modified ? "modificado" : "não salvo" }})</option>
         <optgroup v-if="presets.length" label="Meus presets">
           <option v-for="p in presets" :key="p" :value="`p:${p}`">{{ p }}</option>
         </optgroup>
         <optgroup label="Curvas prontas">
           <option v-for="c in EQ_CURVES" :key="c" :value="`c:${c}`">{{ c }}</option>
         </optgroup>
+        <optgroup label="Curvas para fones (aproximadas)">
+          <option v-for="c in HEADPHONES" :key="c" :value="`c:${c}`">{{ c }}</option>
+        </optgroup>
       </select>
       <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text-strong" @click="savePreset">Salvar como…</button>
-      <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text" @click="deletePreset">Apagar</button>
+      <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text disabled:opacity-40" :disabled="!isSaved" @click="deletePreset">Apagar</button>
       <button class="rounded-app bg-app-card-raised px-3 py-2 text-app-text" @click="resetPreset">Zerar</button>
 
       <div class="ml-auto flex items-center gap-3 text-xs text-app-text-muted">
@@ -316,7 +353,7 @@ function resetPreset() {
           <option v-for="(label, t) in FILTER_LABELS" :key="t" :value="t">{{ label }}</option>
         </select>
         <label class="flex items-center gap-1">
-          <input v-model.number="b.freq" type="number" min="10" max="22000" class="w-20 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="apply" />
+          <input :value="b.freq" type="number" aria-label="Frequência" min="10" max="22000" class="w-20 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="b.freq = typed($event, b.freq); apply()" />
           Hz
         </label>
         <input
@@ -332,7 +369,7 @@ function resetPreset() {
         <span class="w-16 text-right tabular-nums" :class="{ 'opacity-30': !hasGain(b.type) }">{{ b.gain_db.toFixed(1) }} dB</span>
         <label class="flex items-center gap-1">
           Q
-          <input v-model.number="b.q" type="number" min="0.1" max="20" step="0.05" class="w-16 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="apply" />
+          <input :value="b.q" type="number" aria-label="Q" min="0.1" max="20" step="0.05" class="w-16 rounded-app-sm border border-app-border bg-app-card px-2 py-1 text-right text-app-text-strong" @change="b.q = typed($event, b.q); apply()" />
         </label>
         <button class="text-app-text-muted hover:text-app-danger" title="Remover banda" @click="removeBand(i)">✕</button>
       </div>

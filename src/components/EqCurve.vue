@@ -48,7 +48,8 @@ let drag: number | null = null;
 function down(e: PointerEvent, i: number) {
   if (e.button !== 0) return;
   drag = selected.value = i;
-  svg.value!.setPointerCapture(e.pointerId);
+  // No ponto, não no svg: quem prende o ponteiro recebe também o duplo clique, e no svg ele cria outra banda.
+  (e.currentTarget as Element).setPointerCapture(e.pointerId);
 }
 function move(e: PointerEvent) {
   const b = drag === null ? null : props.preset.filters[drag];
@@ -145,7 +146,7 @@ function key(e: KeyboardEvent, i: number) {
       </g>
     </svg>
     <p class="mt-2 flex flex-wrap justify-between gap-x-4 text-xs text-app-text-muted">
-      <span>Arraste os pontos · roda do mouse muda o Q · duplo clique cria uma banda<template v-if="fix"> · tracejado: correção do fone</template></span>
+      <span>Arraste os pontos · roda do mouse muda o Q · duplo clique cria uma banda, ou zera a do ponto<template v-if="fix"> · tracejado: correção do fone</template></span>
       <span v-if="peak > 0.05" class="text-app-danger">Pico de +{{ peak.toFixed(1) }} dB: baixe a pré-amplificação para o limiter não atuar</span>
     </p>
   </div>

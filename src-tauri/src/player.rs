@@ -15,7 +15,7 @@ use std::process::Command;
 use crate::dsp::extras::percent_to_db;
 use crate::route;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const PLAYER_PORT: u16 = 8891;
@@ -197,6 +197,7 @@ pub fn supervise(app: AppHandle) {
         let (mut opened, mut last, mut watch) = (Instant::now(), 0, Watch::default());
         let mut exit_logged = false;
         let (mut routed, mut checked, mut problem) = (false, Instant::now(), None);
+        let (mut retry_at, mut told, mut returned) = (Instant::now() + Duration::from_secs(5), String::new(), Instant::now());
         loop {
             let state = app.state::<AppState>();
             let (mut open, mut died) = (false, false);
@@ -243,12 +244,31 @@ pub fn supervise(app: AppHandle) {
                 let _ = app.emit("player-state", json!({ "device_id": null, "ready": false, "active": false, "paused": true,
                     "position": 0, "duration": 0, "ts": 0, "shuffle": false, "repeat": 0, "track": null }));
                 log_line(&app, &format!("o Edge do player fechou; reabrindo em {} s", backoff.as_secs()));
-                std::thread::sleep(backoff);
+                retry_at = Instant::now() + backoff;
                 backoff = (backoff * 2).min(Duration::from_secs(60));
-                if state.spotify.logged_in() {
-                    if let Err(e) = ensure_edge(&app) {
-                        log_line(&app, &format!("Edge: {e}"));
+            }
+            // Fechado com a conta conectada: abre, e insiste se não der (o Edge pode estar se atualizando).
+            if !open && Instant::now() >= retry_at {
+                retry_at = Instant::now() + backoff.max(Duration::from_secs(2));
+                if state.spotify.logged_in() && state.client_id().is_some() {
+                    match ensure_edge(&app) {
+                        Ok(()) => told.clear(),
+                        Err(e) if e != told => {
+                            log_line(&app, &format!("Edge: {e}"));
+                            let _ = app.emit("notice", &e);
+                            told = e;
+                        }
+                        Err(_) => {}
                     }
+                    backoff = (backoff * 2).min(Duration::from_secs(60));
+                }
+            }
+            // O player fechou sem dar tempo de devolver a saída: o Edge do usuário ficaria mudo.
+            if !open && returned.elapsed() > Duration::from_secs(2) {
+                returned = Instant::now();
+                let slot = state.edge.lock().unwrap();
+                if slot.is_none() && route::EDGE.pending() {
+                    route::EDGE.restore(&route::pids_of("msedge.exe"));
                 }
             }
             // Mais atento logo após abrir, que é quando o Edge cria janelas.
@@ -281,6 +301,13 @@ fn pin_bundled_widevine(profile: &std::path::Path, log: impl Fn(&str)) {
 /// Abre o Edge do player se ainda não estiver aberto (precisa estar logado: a página pede o token).
 pub fn ensure_edge(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    if crate::appmode::on(app) || route::closing() {
+        return Ok(());
+    }
+    // Sem o servidor, o Edge abriria numa página de erro e ficaria nela.
+    if !SERVING.load(Ordering::SeqCst) {
+        return Err(PORT_BUSY.into());
+    }
     let mut slot = state.edge.lock().unwrap();
     if slot.as_ref().is_some_and(|e| !e.pids().is_empty()) {
         return Ok(());
@@ -336,12 +363,26 @@ fn respond(req: tiny_http::Request, code: u16, body: impl Into<Vec<u8>>, ctype: 
     let _ = req.respond(resp);
 }
 
+static SERVING: AtomicBool = AtomicBool::new(false);
+const PORT_BUSY: &str = "outro programa está usando a porta 8891, de que o player precisa: feche-o ou reinicie o computador";
+
 /// Sobe o servidor local do player numa thread própria.
-pub fn start_server(app: AppHandle) -> Result<(), String> {
-    let server = tiny_http::Server::http(("127.0.0.1", PLAYER_PORT))
-        .map_err(|e| format!("porta {PLAYER_PORT} ocupada: outro Sintron aberto? ({e})"))?;
-    let server = Arc::new(server);
+/// Com a porta ocupada por outro programa o app abre do mesmo jeito (o modo sem Premium nem precisa dela) e tenta de novo.
+pub fn start_server(app: AppHandle) {
+    let bind = || tiny_http::Server::http(("127.0.0.1", PLAYER_PORT));
+    let first = bind();
+    SERVING.store(first.is_ok(), Ordering::SeqCst);
+    if let Err(e) = &first {
+        log_line(&app, &format!("{PORT_BUSY} ({e})"));
+    }
     std::thread::spawn(move || {
+        let mut server = first;
+        while server.is_err() {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            server = bind();
+        }
+        let Ok(server) = server else { return };
+        SERVING.store(true, Ordering::SeqCst);
         for mut req in server.incoming_requests() {
             let path = req.url().split('?').next().unwrap_or("").to_owned();
             match (req.method().as_str(), path.as_str()) {
@@ -393,7 +434,6 @@ pub fn start_server(app: AppHandle) -> Result<(), String> {
             }
         }
     });
-    Ok(())
 }
 
 #[cfg(test)]

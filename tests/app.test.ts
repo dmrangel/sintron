@@ -168,3 +168,54 @@ test("volume mudado por atalho global aparece na barra; erro vira aviso", async 
   expect(w.get("footer").text()).toContain("45");
   expect(w.text()).toContain("o player ainda está conectando");
 });
+
+// 27/12/2026: só um aviso com a palavra certa levava de volta à entrada; sem ele, tudo falhava com "não logado".
+test("sessão vencida avisada pelo programa volta para a tela de entrada", async () => {
+  loggedIn = false;
+  listeners["logged-out"]({ payload: null });
+  await flushPromises();
+  expect(w.text()).toContain("Entrar com o Spotify");
+  // Ctrl+K na entrada não pode deixar a busca aberta para depois.
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+  expect(nav.stack.map((r) => r.name)).toEqual(["home"]);
+});
+
+test("Ctrl+K abre a busca e Alt+← volta", async () => {
+  const key = (init: KeyboardEventInit) => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  key({ key: "k", ctrlKey: true });
+  await flushPromises();
+  expect(w.find("[aria-label='Buscar no Spotify']").exists()).toBe(true);
+  key({ key: "ArrowLeft", altKey: true });
+  await flushPromises();
+  expect(nav.stack.map((r) => r.name)).toEqual(["home"]);
+});
+
+test("setas na barra de progresso andam 5 s, sem passar das pontas", async () => {
+  listeners["player-state"]({ payload: state({ paused: true, position: 60_000, duration: 62_000 }) });
+  await flushPromises();
+  const bar = w.get("[aria-label='Posição na faixa']");
+  await bar.trigger("keydown", { key: "ArrowLeft" });
+  await bar.trigger("keydown", { key: "ArrowRight" });
+  expect(invoke.mock.calls.filter((c) => c[0] === "seek").map((c) => c[1].positionMs)).toEqual([55_000, 62_000]);
+});
+
+test("todos os botões da barra mandam o comando certo", async () => {
+  const click = async (label: string, over = {}) => {
+    listeners["player-state"]({ payload: state(over) });
+    await flushPromises();
+    invoke.mockClear();
+    await w.get(`footer [aria-label='${label}']`).trigger("click");
+    await flushPromises();
+    return invoke.mock.calls.map((c) => [c[0], c[1]]);
+  };
+  expect(await click("Pausar")).toContainEqual(["pause", undefined]);
+  expect(await click("Tocar", { paused: true })).toContainEqual(["resume", undefined]);
+  expect(await click("Próxima")).toContainEqual(["next", undefined]);
+  expect(await click("Aleatório")).toContainEqual(["set_shuffle", { on: true }]);
+  expect(await click("Repetir")).toContainEqual(["set_repeat", { mode: "context" }]);
+  expect(await click("Repetir", { repeat: 1 })).toContainEqual(["set_repeat", { mode: "track" }]);
+  expect(await click("Repetir", { repeat: 2 })).toContainEqual(["set_repeat", { mode: "off" }]);
+  expect(await click("Ver a letra no Spotify")).toContainEqual(["open_lyrics", undefined]);
+  await w.get("footer [aria-label=Volume]").setValue(40);
+  expect(invoke).toHaveBeenCalledWith("dsp_set_volume", { percent: 40 });
+});

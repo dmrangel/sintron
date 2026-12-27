@@ -17,6 +17,8 @@ const DEVICE_NAME = "Sintron";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let volume = null, silence = null;
 let player = null, deviceId = null, lastState = null, reconnecting = false;
+// Conta sem Premium: insistir não adianta.
+let refused = false;
 
 function log(msg) {
   document.getElementById("status").textContent = msg;
@@ -97,14 +99,18 @@ async function getToken() {
   }
 }
 
+// Depois de suspender o computador a rede demora a voltar: insiste até o player ficar pronto.
 async function reconnect(reason) {
   if (!player || reconnecting) return;
   reconnecting = true;
   log(`reconectando (${reason})`);
   try {
-    player.disconnect();
-    await sleep(2000);
-    log(`connect(): ${await player.connect()}`);
+    for (let wait = 5000; !deviceId && !refused; wait = Math.min(wait * 2, 60000)) {
+      player.disconnect();
+      await sleep(2000);
+      log(`connect(): ${await player.connect().catch(() => false)}`);
+      for (let t = 0; t < wait && !deviceId; t += 500) await sleep(500);
+    }
   } finally {
     reconnecting = false;
   }
@@ -125,6 +131,8 @@ window.onSpotifyWebPlaybackSDKReady = () => {
   });
   player.addListener("not_ready", ({ device_id }) => {
     deviceId = null;
+    // Sem isto a tela seguia "tocando" uma música que já parou.
+    lastState = null;
     log(`not_ready: ${device_id}`);
     post();
     setTimeout(() => reconnect("not_ready"), 3000);
@@ -132,6 +140,8 @@ window.onSpotifyWebPlaybackSDKReady = () => {
   for (const ev of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
     player.addListener(ev, ({ message }) => {
       log(`${ev}: ${message}`);
+      if (ev === "account_error") refused = true;
+      if (ev === "authentication_error") deviceId = null;
       post({ error: `${ev}: ${message}` });
       if (ev === "authentication_error") setTimeout(() => reconnect(ev), 5000);
     });
@@ -143,7 +153,10 @@ window.onSpotifyWebPlaybackSDKReady = () => {
     lastState = state;
     post();
   });
-  player.connect().then((ok) => log(`connect(): ${ok}`));
+  player.connect().catch(() => false).then((ok) => {
+    log(`connect(): ${ok}`);
+    if (!ok) reconnect("sem conexão");
+  });
 };
 
 function loadSdk() {
@@ -157,7 +170,9 @@ function loadSdk() {
 setInterval(async () => {
   if (!player || !lastState || lastState.paused) return;
   const st = await player.getCurrentState();
-  if (st) { lastState = st; post(); }
+  // Vazio = a reprodução foi para outro aparelho ou acabou.
+  lastState = st;
+  post();
 }, 1000);
 
 openSilence();

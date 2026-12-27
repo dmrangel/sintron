@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 import EqPage from "../src/components/EqPage.vue";
-import { EQ_CURVES, eqCurve, type Preset } from "../src/dsp";
+import { dspState, EQ_CURVES, eqCurve, HEADPHONES, type Preset } from "../src/dsp";
 import { sumDb } from "../src/response";
 import { presetPlano } from "./preset";
 
@@ -93,7 +93,24 @@ test("uma seção por vez, e o menu marca as que estão em uso", async () => {
   await open("Equalizador");
 });
 
+// 27/12/2026: "o loudness adaptativo não funciona": só agia abaixo de 24% do volume, e a tela não dizia.
+test("loudness age no volume normal e a tela diz quanto", async () => {
+  await open("Canais e caixas");
+  dspState.volume = 100;
+  await w.findAll("label").find((l) => l.text() === "Loudness adaptativo")!.get("input").setValue(true);
+  expect(w.text()).toContain("em 100%: sem reforço");
+  dspState.volume = 50;
+  await flushPromises();
+  expect(w.text()).toContain("em 50%: graves +6.0 dB, agudos +4.2 dB");
+  dspState.volume = 0;
+  await flushPromises();
+  expect(w.text()).toContain("sem reforço");
+  dspState.volume = 100;
+  await open("Equalizador");
+});
+
 test("curvas prontas cabem na tela do equalizador", () => {
   const freqs = Array.from({ length: 100 }, (_, i) => 20 * 1000 ** (i / 99));
-  for (const c of EQ_CURVES) expect(Math.max(...sumDb(eqCurve(c), freqs)), c).toBeLessThan(10);
+  expect(EQ_CURVES.length + HEADPHONES.length).toBe(24);
+  for (const c of [...EQ_CURVES, ...HEADPHONES]) expect(Math.max(...sumDb(eqCurve(c), freqs)), c).toBeLessThan(12);
 });

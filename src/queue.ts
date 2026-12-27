@@ -36,6 +36,12 @@ export function newOrder(current: string, next: string[], from: string[], shuffl
   return [current, ...next, ...rest].slice(0, 100);
 }
 
+/** Tocar uma música da fila: ela e o que vem depois, seguindo pela lista de origem (a fila só mostra 20). */
+export async function playFromQueue(next: Item[], i: number) {
+  const uris = next.slice(i).filter((t) => t.playable).map((t) => t.uri);
+  await lib.playTracks(newOrder(uris[0], uris.slice(1), source, player.state?.shuffle ?? false));
+}
+
 export async function applyOrder(next: Item[]) {
   const s = player.state;
   if (!s?.track || !s.active) throw "toque algo no Sintron antes de mover a fila";

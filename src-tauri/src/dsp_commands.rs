@@ -103,12 +103,15 @@ pub fn autoeq_parse(name: String, text: String) -> Result<preset::Correction, St
     preset::parse_autoeq(name.trim(), &text)
 }
 
-fn file_name(name: &str) -> Result<String, String> {
-    let clean: String = name.trim().chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
-    if clean.is_empty() {
-        return Err("nome de preset vazio".into());
-    }
-    Ok(format!("{clean}.json"))
+/// O nome sem o que o Windows não aceita em arquivos ("Hip-hop / trap" vira "Hip-hop - trap").
+fn clean_name(name: &str) -> Result<String, String> {
+    let text = name.replace(['/', '\\', '|'], "-").chars().filter(|c| !r#":*?"<>"#.contains(*c) && !c.is_control()).collect::<String>();
+    let text = text.trim().trim_end_matches('.').trim_end().to_owned();
+    if text.is_empty() { Err("nome de preset vazio".into()) } else { Ok(text) }
+}
+
+fn preset_path(name: &str) -> Result<std::path::PathBuf, String> {
+    Ok(dsp::presets_dir().join(format!("{}.json", clean_name(name)?)))
 }
 
 #[tauri::command]
@@ -125,23 +128,30 @@ pub fn preset_list() -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn preset_save(mut preset: Preset, name: String) -> Result<(), String> {
-    let dir = dsp::presets_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    preset.name = name.trim().to_owned();
-    let raw = serde_json::to_string_pretty(&preset).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(file_name(&name)?), raw).map_err(|e| e.to_string())
+pub fn preset_save(mut preset: Preset, name: String) -> Result<String, String> {
+    preset.name = clean_name(&name)?;
+    crate::config::write_json(&preset_path(&name)?, || &preset)?;
+    Ok(preset.name)
+}
+
+/// Tudo neutro.
+#[tauri::command]
+pub fn preset_flat() -> Preset {
+    Preset::default()
 }
 
 #[tauri::command]
 pub fn preset_load(name: String) -> Result<Preset, String> {
-    let raw = std::fs::read_to_string(dsp::presets_dir().join(file_name(&name)?)).map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("preset inválido: {e}"))
+    let raw = std::fs::read_to_string(preset_path(&name)?).map_err(|e| e.to_string())?;
+    let mut p: Preset = serde_json::from_str(&raw).map_err(|e| format!("preset inválido: {e}"))?;
+    // Vale o nome do arquivo, que é o da lista (até 27/12/2026 os dois podiam ser diferentes).
+    p.name = clean_name(&name)?;
+    Ok(p)
 }
 
 #[tauri::command]
 pub fn preset_delete(name: String) -> Result<(), String> {
-    std::fs::remove_file(dsp::presets_dir().join(file_name(&name)?)).map_err(|e| e.to_string())
+    std::fs::remove_file(preset_path(&name)?).map_err(|e| e.to_string())
 }
 
 /// Abre Configurações > Som > Mixer de volume (para mandar o Edge do player para o "CABLE Input").
@@ -175,4 +185,34 @@ pub async fn install_cable() -> Result<bool, String> {
 #[tauri::command]
 pub fn open_cable_site() -> Result<(), String> {
     tauri_plugin_opener::open_url(crate::cable::SITE, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 27/12/2026: "Hip-hop / trap" era salvo sem a barra, e a tela o dava como não salvo e não deixava apagar.
+    #[test]
+    fn nome_do_preset_e_o_do_arquivo() {
+        let name = |n: &str| clean_name(n).unwrap();
+        assert_eq!(name("Hip-hop / trap"), "Hip-hop - trap");
+        assert_eq!(name("  Meu fone. "), "Meu fone");
+        assert_eq!(name("a:b?c"), "abc");
+        assert_eq!(name(&name("Sony WH-1000XM4/XM5")), "Sony WH-1000XM4-XM5");
+        assert!(clean_name(" ?: ").is_err());
+        assert!(!preset_path("..\\..\\fora").unwrap().to_string_lossy().contains("..\\"));
+        assert_eq!(preset_flat(), Preset::default());
+    }
+
+    /// A tela usa este preset nos testes: se um campo mudar de nome aqui, ela quebra lá.
+    /// Para atualizar: SINTRON_ATUALIZA=1 cargo test preset_igual_ao_da_tela
+    #[test]
+    fn preset_igual_ao_da_tela() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/preset.json");
+        let now = serde_json::to_string_pretty(&Preset::default()).unwrap() + "\n";
+        if std::env::var_os("SINTRON_ATUALIZA").is_some() {
+            std::fs::write(&file, &now).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(file).unwrap().replace('\r', ""), now);
+    }
 }

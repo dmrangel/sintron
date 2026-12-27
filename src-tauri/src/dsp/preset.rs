@@ -190,10 +190,28 @@ fn biquad(b: &Band) -> Value {
     json!({ "type": "Biquad", "parameters": p })
 }
 
+/// O CamillaDSP recusa a config inteira por um filtro fora do que a taxa da saída alcança (fone em modo de chamada: 16000 Hz)
+/// ou com Q zero. Esses não teriam efeito audível: ficam de fora, e o preset salvo não muda.
+fn playable(p: &Preset, rate: f64) -> Preset {
+    let mut p = p.clone();
+    let bad = |b: &Band| !(b.freq >= 1.0 && b.freq < 0.49 * rate && b.q > 0.0 && b.gain_db.is_finite());
+    p.filters.iter_mut().filter(|b| bad(b)).for_each(|b| b.enabled = false);
+    if let Some(c) = &mut p.correction {
+        c.filters.iter_mut().filter(|b| bad(b)).for_each(|b| b.enabled = false);
+    }
+    for hz in [&mut p.protection.subsonic_hz, &mut p.protection.ultrasonic_hz] {
+        if *hz >= 0.49 * rate || *hz < 0.0 {
+            *hz = 0.0;
+        }
+    }
+    p
+}
+
 /// Gera a config completa do CamillaDSP. `enabled == false` = bypass (só o limiter fica, se ligado).
 /// Pipeline: mono/troca → [preamp, correção, EQ] → efeito espacial → fase/balanço/atraso por canal
 /// → proteção + loudness → limiter. O volume principal do CamillaDSP vem depois de tudo.
 pub fn to_camilla(preset: &Preset, devices: &Devices, enabled: bool) -> Value {
+    let preset = &playable(preset, devices.samplerate as f64);
     let mut filters = Map::new();
     let mut mixers = Map::new();
     let mut pipeline: Vec<Value> = vec![];
@@ -407,6 +425,17 @@ mod tests {
         assert_eq!((&s[1]["name"], &s[2]["channels"], &s[2]["names"], &s[3]["name"]), (&json!("ms_in"), &json!([1]), &json!(["eq_0"]), &json!("ms_out")));
         p.eq_target = EqTarget::Mid;
         assert_eq!(steps(&p)[2]["channels"], json!([0]));
+    }
+
+    /// 27/12/2026: um filtro fora do que a saída alcança fazia o CamillaDSP recusar tudo, e o som parava.
+    #[test]
+    fn filtro_fora_do_alcance_fica_de_fora() {
+        let band = |freq, q| Band { kind: FilterType::Peaking, freq, gain_db: 3.0, q, enabled: true };
+        let p = Preset { filters: vec![band(1000.0, 1.0), band(10000.0, 1.0), band(0.0, 1.0), band(500.0, 0.0), band(f64::NAN, 1.0)], ..Default::default() };
+        let on = |rate| playable(&p, rate).filters.iter().map(|b| b.enabled).collect::<Vec<_>>();
+        assert_eq!(on(48000.0), [true, true, false, false, false]);
+        // Fone em modo de chamada.
+        assert_eq!(on(16000.0), [true, false, false, false, false]);
     }
 
     /// Valida as configs geradas com o próprio camilladsp.exe (`-c`), se o binário estiver presente.

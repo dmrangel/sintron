@@ -70,7 +70,8 @@ impl Book {
         std::fs::create_dir_all(&self.dir)?;
         let file = path(&self.dir);
         if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX) {
-            std::fs::rename(&file, self.dir.join("sintron.1.log"))?;
+            // Aberto em outro programa: segue no mesmo, em vez de parar de registrar.
+            let _ = std::fs::rename(&file, self.dir.join("sintron.1.log"));
         }
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
         let now = local_time();
@@ -304,6 +305,19 @@ mod tests {
         std::fs::write(path(&dir), vec![b'x'; MAX as usize + 1]).unwrap();
         b.write("som", "arquivo novo").unwrap();
         assert!(std::fs::metadata(path(&dir)).unwrap().len() < 200 && dir.join("sintron.1.log").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 27/12/2026: com o arquivo antigo aberto em outro programa, o registro parava de vez ao chegar ao limite.
+    #[test]
+    fn sem_poder_girar_o_arquivo_continua_registrando() {
+        let dir = std::env::temp_dir().join(format!("sintron-registro-preso-{}", std::process::id()));
+        // Uma pasta no lugar do arquivo antigo: renomear por cima dela falha.
+        std::fs::create_dir_all(dir.join("sintron.1.log").join("x")).unwrap();
+        std::fs::write(path(&dir), vec![b'x'; MAX as usize + 1]).unwrap();
+        let mut b = Book { dir: dir.clone(), last: String::new(), repeats: 0 };
+        b.write("som", "continua").unwrap();
+        assert!(std::fs::read_to_string(path(&dir)).unwrap().ends_with("[som] continua\n"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

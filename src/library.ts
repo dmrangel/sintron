@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { computed, reactive, ref, shallowReactive, watch } from "vue";
 import { report } from "./report";
 import { clearCopies, copyInstead, copyNotice, removeFromCopies, saveCopy } from "./copies";
+import { search } from "./pages/searchState";
 
 export interface Ref {
   id: string;
@@ -86,6 +87,7 @@ export function forget(prefix = "") {
     versions.clear();
     localStorage.removeItem(LIKED);
     clearCopies();
+    Object.assign(search, { q: "", tab: "track", result: null });
     copyNotice.value = null;
     indexedAt = null;
     session++;
@@ -336,28 +338,44 @@ export async function attempt(fn: () => Promise<unknown>, ok?: string): Promise<
   }
 }
 
-/** Lista paginada: carrega a primeira página e as seguintes sob demanda, sem misturar respostas antigas. */
-export function usePaged(key: string, load: (offset: number) => Promise<Page>, ttlMs?: number) {
+/** Lista paginada: carrega a primeira página e as seguintes sob demanda, sem misturar respostas antigas.
+ * `removed`: quantas das já lidas saíram da lista no Spotify (descurtidas): as seguintes subiram esse tanto. */
+export function usePaged(key: string, load: (offset: number) => Promise<Page>, ttlMs?: number, removed?: (items: Item[]) => number) {
   const s = reactive({ items: [] as Item[], total: 0, next: 0 as number | null, loading: false, error: "", info: undefined as Item | undefined });
-  async function more() {
-    if (s.loading || s.next === null) return;
+  let running: Promise<void> | null = null;
+  let counted = 0;
+  const more = () => (s.next === null ? Promise.resolve() : (running ??= read(s.next)));
+  async function read(next: number) {
+    // Junto de `loading`: quem reage a ele já pode pedir a página seguinte.
+    const done = () => ((running = null), (s.loading = false));
     s.loading = true;
     s.error = "";
-    const offset = s.next;
+    const out = removed?.(s.items) ?? 0;
+    const offset = Math.max(0, next - (out - counted));
     try {
       const p = await cached(`${key}:${offset}`, () => load(offset), ttlMs);
       s.items.push(...p.items);
       s.total = p.total;
       s.info = p.info ?? s.info;
       s.next = p.next;
+      counted = out;
     } catch (e) {
       s.error = String(e);
     } finally {
-      s.loading = false;
+      done();
+    }
+  }
+  /** Lê até haver 100 músicas a partir desta (o máximo que o Spotify aceita de uma vez), em no máximo 2 páginas:
+   * cada uma gasta a cota. Se falhar, toca o que já tem. */
+  async function fill(from?: Item) {
+    const enough = () => s.items.slice(Math.max(0, from ? s.items.indexOf(from) : 0)).filter((i) => i.playable).length >= 100;
+    for (let n = 0; n < 2 && !enough() && s.next !== null; n++) {
+      await more();
+      if (s.error) break;
     }
   }
   more();
-  return { s, more };
+  return { s, more, fill };
 }
 
 // ---- Músicas do artista ----
