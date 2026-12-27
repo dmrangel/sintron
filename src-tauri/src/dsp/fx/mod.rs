@@ -432,7 +432,7 @@ impl Restore {
                 let [hp, lp] = &mut self.band[ch];
                 let b = lp.run(hp.run(*y));
                 // Retificar dobra a frequência; a raiz do nível mantém o brilho proporcional à música.
-                *y += air * 0.9 * self.top[ch].run(b.abs());
+                *y += air * 4.0 * self.top[ch].run(b.abs());
             }
         }
         // Devolve ataque a gravação comprimida: até +3 dB nos primeiros milissegundos da nota.

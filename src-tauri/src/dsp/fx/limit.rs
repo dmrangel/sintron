@@ -15,8 +15,10 @@ const CEILING: f64 = 0.985;
 pub struct After {
     /// Limiter ligado no preset.
     pub limit: bool,
+    /// Volume do app.
     pub gain_db: f64,
-    /// Correção do fone (sempre nos dois canais).
+    pub preamp_db: f64,
+    /// Correção do fone, proteção e loudness (sempre nos dois canais).
     pub correction: Vec<Band>,
     pub eq: Vec<Band>,
     pub target: EqTarget,
@@ -24,7 +26,7 @@ pub struct After {
 
 impl Default for After {
     fn default() -> Self {
-        Self { limit: true, gain_db: 0.0, correction: vec![], eq: vec![], target: EqTarget::Stereo }
+        Self { limit: true, gain_db: 0.0, preamp_db: 0.0, correction: vec![], eq: vec![], target: EqTarget::Stereo }
     }
 }
 
@@ -68,7 +70,7 @@ impl Meter {
         if self.after.eq != after.eq {
             self.eq = filters(&after.eq, self.fs);
         }
-        self.gain = db(after.gain_db);
+        self.gain = db(after.gain_db + after.preamp_db);
         self.after = after.clone();
         true
     }

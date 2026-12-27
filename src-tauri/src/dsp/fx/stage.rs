@@ -24,10 +24,11 @@ pub struct Job {
 
 impl Job {
     /// Precisa passar por aqui? Tudo que pode passar do teto conta: é este limiter que o segura sem distorcer.
+    /// Só não depende do volume, que muda sem passar por aqui de novo.
     /// Filtro que só tira também: mexer na fase aumenta o pico (um passa-alta cortava 0,4% do som).
     pub fn active(&self) -> bool {
         let filter = self.after.correction.iter().chain(&self.after.eq).any(|b| b.enabled && (!b.kind.has_gain() || b.gain_db.abs() > 0.05));
-        self.fx.active() || self.race.enabled || (self.after.limit && (filter || self.after.gain_db > 0.0))
+        self.fx.active() || self.race.enabled || (self.after.limit && (filter || self.after.preamp_db > 0.0))
     }
 }
 
@@ -215,6 +216,13 @@ mod tests {
             drop_late(&mut x, 48000);
             assert_eq!(x, burst(normal), "pacote normal passa inteiro");
         }
+    }
+
+    /// O volume muda sem reabrir o caminho do som: a pré-amplificação conta mesmo com ele baixo.
+    #[test]
+    fn preamplificacao_passa_pelo_limiter_em_qualquer_volume() {
+        assert!(Job { after: After { gain_db: -20.0, preamp_db: 6.0, ..Default::default() }, ..Default::default() }.active());
+        assert!(!Job { after: After { gain_db: -20.0, ..Default::default() }, ..Default::default() }.active());
     }
 
     #[test]

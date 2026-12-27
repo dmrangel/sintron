@@ -395,7 +395,7 @@ fn nada_corta_a_onda_nem_balanca_o_volume() {
         jobs.push((name, stage::Job { after: after(eq), ..Default::default() }));
     }
     let band = |kind, freq, gain_db, q| after(vec![Band { kind, freq, gain_db, q, enabled: true }]);
-    jobs.push(("pré +6 dB".into(), stage::Job { after: limit::After { gain_db: 6.0, ..Default::default() }, ..Default::default() }));
+    jobs.push(("pré +6 dB".into(), stage::Job { after: limit::After { preamp_db: 6.0, ..Default::default() }, ..Default::default() }));
     jobs.push(("só corte".into(), stage::Job { after: band(FilterType::Peaking, 300.0, -6.0, 1.0), ..Default::default() }));
     jobs.push(("passa-alta".into(), stage::Job { after: band(FilterType::Highpass, 80.0, 0.0, 0.7), ..Default::default() }));
     let protection = crate::dsp::extras::Protection { enabled: true, subsonic_hz: 40.0, ultrasonic_hz: 18000.0 };
@@ -455,4 +455,29 @@ fn saturacao_nao_cresce_com_o_reforco_de_graves() {
     };
     let (flat, boosted) = (dirt(0.0), dirt(9.0));
     assert!(boosted < flat * 1.3, "harmônicos {flat:.3} → {boosted:.3}");
+}
+
+/// 27/12/2026: "Restaurar agudos" mudava o som em 0,2 dB e o teste antigo aceitava. Ligar um efeito tem de dar para ouvir.
+#[test]
+fn da_para_ouvir() {
+    let x = loud_music(4.0);
+    let soft: Vec<_> = x.iter().map(|s| s.map(|v| v * 0.25)).collect();
+    for (name, fx) in all() {
+        let change = |x: &Vec<[f64; 2]>| {
+            let y = play(x, &fx);
+            let d: Vec<_> = x.iter().zip(&y).map(|(a, b)| [a[0] - b[0], a[1] - b[1]]).collect();
+            let r = |v: &[[f64; 2]]| (rms(&v[96000..], 0) + rms(&v[96000..], 1)) / 2.0;
+            // Só os agudos, onde alguns efeitos agem.
+            let high = |v: &[[f64; 2]]| {
+                let mut h = Bq::new(Kind::High, 13000.0, 1.0, FS);
+                let v: Vec<_> = v.iter().map(|s| [h.run(s[0]); 2]).collect();
+                rms(&v[96000..], 0)
+            };
+            (20.0 * (r(&d) / r(x)).log10(), 20.0 * (high(&y) / high(x)).log10())
+        };
+        let ((loud, high), (quiet, _)) = (change(&x), change(&soft));
+        eprintln!("{name:12} {:?}/{:?}: diferença {loud:5.1} dB alto, {quiet:5.1} dB baixo; agudos {high:+.1} dB", fx.space, fx.saturation);
+        assert!(quiet > -26.0 || high.abs() > 1.0 || name == "exciter", "{name} mal se ouve");
+        assert!(high < 9.0, "{name}: agudos demais");
+    }
 }

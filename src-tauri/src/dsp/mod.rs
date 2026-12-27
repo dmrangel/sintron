@@ -11,6 +11,8 @@ pub mod fx;
 pub mod output;
 pub mod preset;
 pub mod spatial;
+#[cfg(test)]
+mod real_tests;
 
 use crate::config;
 use crate::procjob::{self, Managed};
@@ -292,8 +294,9 @@ fn job(s: &DspSettings) -> fx::stage::Job {
         race: p.ambiophonics.clone(),
         after: fx::limit::After {
             limit: p.limiter.enabled,
-            gain_db: volume + p.preamp_db + correction.map_or(0.0, |c| c.preamp_db),
-            correction: correction.map_or(vec![], |c| c.filters.clone()).into_iter().chain(extras::protection_bands(&p.protection)).collect(),
+            gain_db: volume,
+            preamp_db: p.preamp_db + correction.map_or(0.0, |c| c.preamp_db),
+            correction: [correction.map_or(vec![], |c| c.filters.clone()), extras::protection_bands(&p.protection), extras::loudness_bands(&p.loudness, volume)].concat(),
             eq: p.filters.clone(),
             target: p.eq_target,
         },

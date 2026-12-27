@@ -125,9 +125,15 @@ export interface Protection {
   ultrasonic_hz: number;
 }
 
+/** O reforço do loudness neste volume, em dB [graves, agudos] (espelha extras.rs::loudness_bands). */
+export function loudnessNow(l: Loudness, volume: number): [number, number] {
+  const part = volume <= 0 ? 0 : Math.min(1, Math.max(0, (40 * Math.log10(l.below_percent / volume)) / 20));
+  return [part * l.low_boost_db, part * l.high_boost_db];
+}
 export interface Loudness {
   enabled: boolean;
-  reference_level_db: number;
+  /** Volume do app (%) abaixo do qual age; completo 20 dB abaixo. */
+  below_percent: number;
   low_boost_db: number;
   high_boost_db: number;
 }

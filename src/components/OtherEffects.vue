@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import type { Preset } from "../dsp";
+import { computed } from "vue";
+import { dspState, loudnessNow, type Preset } from "../dsp";
 
-defineProps<{ preset: Preset }>();
+const props = defineProps<{ preset: Preset }>();
 const emit = defineEmits<{ apply: [] }>();
 const apply = () => emit("apply");
+const now = computed(() => loudnessNow(props.preset.loudness, dspState.volume));
 
 function balanceLabel(b: number) {
   if (Math.abs(b) < 0.005) return "centro";
@@ -19,14 +21,17 @@ function balanceLabel(b: number) {
       <h2 class="font-semibold text-app-text-strong">Loudness adaptativo</h2>
     </label>
     <p class="mb-3 text-app-text-muted">
-      Em volume baixo o ouvido perde graves e agudos; o loudness compensa conforme o volume do app (abaixo do nível de
-      referência).
+      Em volume baixo o ouvido perde graves e agudos; o loudness compensa. Ele acompanha o volume do Sintron: deixe o do Windows alto e
+      abaixe por aqui.
+      <b v-if="preset.loudness.enabled" class="text-app-text-strong">
+        {{ now[0] || now[1] ? `Agora, em ${Math.round(dspState.volume)}%: graves +${now[0].toFixed(1)} dB, agudos +${now[1].toFixed(1)} dB.` : `Agora, em ${Math.round(dspState.volume)}%: sem reforço.` }}
+      </b>
     </p>
     <div v-if="preset.loudness.enabled" class="flex flex-col gap-2">
       <label class="flex items-center gap-3">
-        <span class="w-40">Referência</span>
-        <input v-model.number="preset.loudness.reference_level_db" type="range" min="-50" max="0" step="1" class="flex-1 accent-[var(--app-accent)]" @input="apply" />
-        <span class="w-20 text-right tabular-nums">{{ preset.loudness.reference_level_db }} dB</span>
+        <span class="w-40">Age abaixo de</span>
+        <input v-model.number="preset.loudness.below_percent" type="range" min="10" max="100" step="5" class="flex-1 accent-[var(--app-accent)]" @input="apply" />
+        <span class="w-20 text-right tabular-nums">{{ preset.loudness.below_percent }}%</span>
       </label>
       <label class="flex items-center gap-3">
         <span class="w-40">Reforço de graves</span>

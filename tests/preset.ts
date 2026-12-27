@@ -12,7 +12,7 @@ export const presetPlano = (): Preset => ({
   ambiophonics: { enabled: false, delay_us: 70, attenuation_db: 3, low_hz: 250, high_hz: 5000 },
   channels: { balance: 0, mono: false, swap: false, invert_left: false, invert_right: false, delay_left_ms: 0, delay_right_ms: 0 },
   protection: { enabled: false, subsonic_hz: 20, ultrasonic_hz: 0 },
-  loudness: { enabled: false, reference_level_db: -25, low_boost_db: 10, high_boost_db: 7 },
+  loudness: { enabled: false, below_percent: 100, low_boost_db: 10, high_boost_db: 7 },
   effects: {
     space: "off", space_amount: 80, width: 100, bass_db: 0, treble_db: 0, clarity: 0, exciter: false, pultec: false,
     reverb: 0, saturation: "off", dac: "linear", air: false, dynamics: false, auto_gain: false, semitones: 0, a432: false,
