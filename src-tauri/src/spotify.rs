@@ -34,6 +34,7 @@ pub struct Spotify {
     refreshing: Mutex<()>,
     /// Conta as tentativas de login: uma nova encerra a que está esperando o navegador.
     attempt: AtomicU32,
+    expired: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Endpoints em espera depois de um 429: insistir antes da hora só piora (regra do Spotify).
     paused: Mutex<HashMap<String, Pause>>,
 }
@@ -82,6 +83,7 @@ impl Spotify {
             tokens: Mutex::new(config::load_tokens()),
             refreshing: Mutex::new(()),
             attempt: AtomicU32::new(0),
+            expired: Default::default(),
             paused: Mutex::new(HashMap::new()),
         }
     }
@@ -96,6 +98,15 @@ impl Spotify {
             let have: Vec<&str> = t.scope.as_deref().unwrap_or("").split_whitespace().collect();
             SCOPES.split_whitespace().any(|s| !have.contains(&s))
         })
+    }
+
+    /// Chamado quando o Spotify recusa o login guardado.
+    pub fn on_expired(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.expired.set(Box::new(f));
+    }
+
+    pub fn cancel_login(&self) {
+        self.attempt.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn logout(&self) {
@@ -116,7 +127,7 @@ impl Spotify {
         Ok(body)
     }
 
-    fn store(&self, resp: &Value, old: Option<&Tokens>) -> Result<(), String> {
+    fn store(&self, resp: &Value, old: Option<&Tokens>) -> Result<String, String> {
         let t = Tokens {
             access_token: resp["access_token"].as_str().ok_or("token sem access_token")?.to_owned(),
             // O Spotify pode não devolver um refresh token novo na renovação: manter o antigo.
@@ -128,9 +139,18 @@ impl Spotify {
                 None => Some(config::now_secs()),
             },
         };
-        config::save_tokens(&t)?;
-        *self.tokens.lock().unwrap() = Some(t);
-        Ok(())
+        let mut now = self.tokens.lock().unwrap();
+        // Saiu da conta durante a renovação: não volta sozinho.
+        if old.is_some_and(|o| now.as_ref().is_none_or(|n| n.refresh_token != o.refresh_token)) {
+            return Err("não logado".into());
+        }
+        let token = t.access_token.clone();
+        // Sem conseguir gravar, o login novo ainda vale até fechar o app.
+        if let Err(e) = config::save_tokens(&t) {
+            crate::logbook::write("login", &format!("não guardei o login: {e}"));
+        }
+        *now = Some(t);
+        Ok(token)
     }
 
     /// Login PKCE: abre o navegador padrão e espera o redirect em 127.0.0.1:8888 (até 5 min).
@@ -190,7 +210,7 @@ impl Spotify {
             ("client_id", client_id),
             ("code_verifier", &verifier),
         ])?;
-        self.store(&resp, None)
+        self.store(&resp, None).map(|_| ())
     }
 
     /// Access token válido por pelo menos `min_left` segundos (renova se preciso).
@@ -215,12 +235,14 @@ impl Spotify {
             Err(e) => {
                 if e == SESSION_EXPIRED {
                     self.logout();
+                    if let Some(f) = self.expired.get() {
+                        f();
+                    }
                 }
                 return Err(e);
             }
         };
-        self.store(&resp, Some(&current))?;
-        Ok(self.tokens.lock().unwrap().as_ref().unwrap().access_token.clone())
+        self.store(&resp, Some(&current))
     }
 
     /// Chamada à Web API. Devolve (status, corpo JSON ou Null).
@@ -388,6 +410,21 @@ mod tests {
             assert_eq!(s.login("certo", |_| Err("abriu".into())), Err("abriu".into()));
             assert_eq!(first.join().unwrap(), Err(LOGIN_REPLACED.into()));
         });
+    }
+
+    /// 27/12/2026: sair da conta enquanto o login era renovado trazia a conta de volta.
+    #[test]
+    fn renovacao_atrasada_nao_desfaz_o_sair() {
+        let s = Spotify::new();
+        let reply = |n: u32| serde_json::json!({ "access_token": format!("a{n}"), "refresh_token": format!("r{n}"), "expires_in": 3600 });
+        assert_eq!(s.store(&reply(1), None).as_deref(), Ok("a1"));
+        let old = s.tokens.lock().unwrap().clone().unwrap();
+        assert_eq!(s.store(&reply(2), Some(&old)).as_deref(), Ok("a2"), "a renovação normal vale");
+        let old = s.tokens.lock().unwrap().clone().unwrap();
+        s.logout();
+        assert!(s.store(&reply(3), Some(&old)).is_err());
+        assert!(!s.logged_in());
+        assert!(config::load_tokens().is_none(), "voltaria ao abrir o app");
     }
 
     #[test]

@@ -3,17 +3,24 @@
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Os testes nunca tocam no login e nos presets de verdade.
+fn base(var: &str) -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join("sintron-testes").join(var);
+    }
+    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+
 pub fn roaming_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Sintron")
+    base("APPDATA").join("Sintron")
 }
 
 pub fn local_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Sintron")
+    base("LOCALAPPDATA").join("Sintron")
 }
 
 /// O app se chamava Spotron até 23/12/2026: leva login, presets, perfil do player e dados da UI para
@@ -84,16 +91,40 @@ pub struct Tokens {
     pub authorized_at: Option<u64>,
 }
 
+/// Lê um arquivo do app. Estragado (queda de energia no meio da gravação), fica guardado como `.ruim` para o próximo
+/// salvamento não apagar o que o usuário tinha.
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&raw) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            // Só a posição do erro: o texto pode ter dados da conta.
+            crate::logbook::write("arquivo", &format!("{} estragado (linha {})", path.file_name().unwrap_or_default().to_string_lossy(), e.line()));
+            let _ = std::fs::rename(path, path.with_extension("ruim"));
+            None
+        }
+    }
+}
+
+/// Uma gravação por vez; o valor é montado já na vez dele, para um mais velho não ficar por cima.
+/// Grava ao lado e troca: o arquivo nunca fica pela metade.
+pub fn write_json<T: Serialize>(path: &Path, value: impl FnOnce() -> T) -> Result<(), String> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let raw = serde_json::to_string_pretty(&value()).map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let new = path.with_extension("novo");
+    std::fs::write(&new, raw).and_then(|_| std::fs::rename(&new, path)).map_err(|e| e.to_string())
+}
+
 fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
-    let raw = std::fs::read_to_string(roaming_dir().join(name)).ok()?;
-    serde_json::from_str(&raw).ok()
+    read_json(&roaming_dir().join(name))
 }
 
 fn save<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
-    let dir = roaming_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let raw = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(name), raw).map_err(|e| e.to_string())
+    write_json(&roaming_dir().join(name), || value)
 }
 
 pub fn load_config() -> Config {
@@ -105,7 +136,10 @@ pub fn save_config(cfg: &Config) -> Result<(), String> {
 }
 
 pub fn load_tokens() -> Option<Tokens> {
-    load("tokens.json")
+    let t = load("tokens.json");
+    // Login não fica guardado em arquivo estragado.
+    let _ = std::fs::remove_file(roaming_dir().join("tokens.ruim"));
+    t
 }
 
 pub fn save_tokens(t: &Tokens) -> Result<(), String> {
@@ -118,7 +152,26 @@ pub fn delete_tokens() {
 
 #[cfg(test)]
 mod tests {
-    use super::{move_dir, Config, Shortcuts};
+    use super::{move_dir, read_json, write_json, Config, Shortcuts};
+
+    /// 27/12/2026: um arquivo cortado zerava tudo e o salvamento seguinte apagava a prova.
+    #[test]
+    fn arquivo_estragado_fica_guardado() {
+        let dir = std::env::temp_dir().join(format!("sintron_json_{}", std::process::id()));
+        let file = dir.join("dsp.json");
+        write_json(&file, || vec![1, 2, 3]).unwrap();
+        assert_eq!(read_json::<Vec<i32>>(&file), Some(vec![1, 2, 3]));
+        assert!(!dir.join("dsp.novo").exists());
+        std::fs::write(&file, "[1, 2").unwrap();
+        assert_eq!(read_json::<Vec<i32>>(&file), None);
+        assert_eq!(std::fs::read_to_string(dir.join("dsp.ruim")).unwrap(), "[1, 2");
+        write_json(&file, || vec![4]).unwrap();
+        assert!(dir.join("dsp.ruim").exists());
+        // Vários ao mesmo tempo (volume e preset): sobra sempre um arquivo inteiro.
+        std::thread::scope(|s| for n in 0..8 { let file = &file; s.spawn(move || (0..20).for_each(|_| write_json(file, || vec![n; 500]).unwrap())); });
+        assert_eq!(read_json::<Vec<i32>>(&file).unwrap().len(), 500);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn config_antiga_continua_valendo() {

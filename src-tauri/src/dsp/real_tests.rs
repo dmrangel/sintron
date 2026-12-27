@@ -9,7 +9,7 @@ use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const FS: f64 = 48000.0;
-/// Notas de teste, a mesma nos dois canais, com fases diferentes no direito não: o que muda é medido por canal.
+/// Notas de teste, as mesmas nos dois canais.
 const TONES: [f64; 6] = [10.0, 30.0, 100.0, 1000.0, 5000.0, 12000.0];
 
 /// Nível (dB) e fase de cada nota, por canal. `input`: ganho da entrada em cada canal.
@@ -143,5 +143,73 @@ fn protecao_loudness_e_crossfeed_de_verdade() {
         assert!(y[0][5] - y[1][5] > level_db + 8.0, "agudos vazam demais");
         let c = db(&p, [1.0; 2]);
         assert!(c[0].iter().all(|v| v.abs() < 1.6), "som do centro muda de volume");
+    }
+}
+
+/// Correções publicadas pelo AutoEQ (MIT, github.com/jaakkopasanen/AutoEq): importa várias e, em algumas, confere se o que sai
+/// do CamillaDSP é a curva que o próprio AutoEQ calculou. Precisa de internet.
+#[test]
+#[ignore]
+fn autoeq_publicado_de_verdade() {
+    const BASE: &str = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results";
+    let http = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap();
+    let get = |url: &str| http.get(url).send().unwrap().error_for_status().unwrap().text().unwrap();
+    let index = get(&format!("{BASE}/INDEX.md"));
+    let all: Vec<&str> = index.lines().filter_map(|l| l.strip_prefix("- [")?.split_once("](./")?.1.rsplit_once(") by ").map(|x| x.0)).collect();
+    assert!(all.len() > 5000, "{}", all.len());
+    let some: Vec<_> = all.iter().step_by(all.len() / 24).collect();
+    let mut measured = 0;
+    for path in &some {
+        let name = path.rsplit('/').next().unwrap();
+        let text = get(&format!("{BASE}/{path}/{name}%20ParametricEQ.txt"));
+        let c = parse_autoeq(name, &text).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert_eq!(c.filters.len(), text.lines().filter(|l| l.starts_with("Filter")).count(), "{path}");
+        assert!(c.preamp_db <= 0.0 && c.filters.iter().all(|b| b.enabled && b.freq > 0.0 && b.q > 0.0), "{path}");
+        // Só parte das correções traz a curva calculada.
+        let csv = http.get(format!("{BASE}/{path}/{name}.csv")).send().unwrap();
+        if measured == 4 || !csv.status().is_success() {
+            continue;
+        }
+        let csv = csv.text().unwrap();
+        measured += 1;
+        let mut lines = csv.lines().map(|l| l.split(',').collect::<Vec<_>>());
+        let head = lines.next().unwrap();
+        let col = head.iter().position(|h| *h == "parametric_eq").unwrap();
+        let curve: Vec<(f64, f64)> = lines.filter_map(|l| Some((l[0].parse().ok()?, l.get(col)?.parse().ok()?))).collect();
+        let published = |f: f64| curve.iter().min_by(|a, b| (a.0 - f).abs().total_cmp(&(b.0 - f).abs())).unwrap().1;
+        let preamp = c.preamp_db;
+        let y = db(&Preset { correction: Some(c), ..Default::default() }, [1.0; 2])[0];
+        eprintln!("{name}");
+        // Só a forma: a curva publicada pode vir sem a pré-amplificação.
+        let base = y[3] - published(1000.0);
+        assert!((base - preamp).abs() < 0.7 || base.abs() < 0.7, "{path}: nível {base:.1}, preamp {preamp}");
+        for (i, f) in TONES.iter().enumerate().skip(1) {
+            near(y[i], published(*f) + base, &format!("{path} em {f} Hz"));
+        }
+    }
+    assert!(measured > 1, "só {measured} com a curva publicada");
+}
+
+/// 27/12/2026: um número fora do que a saída alcança derrubava o preset inteiro, e o som.
+#[test]
+#[ignore]
+fn valor_fora_do_alcance_nao_derruba_o_som_de_verdade() {
+    let band = |kind, freq, q| Band { kind, freq, gain_db: 6.0, q, enabled: true };
+    use FilterType::*;
+    let p = Preset {
+        filters: vec![band(Peaking, 1000.0, 1.0), band(Peaking, 0.0, 1.0), band(Highshelf, 30000.0, 1.0), band(Lowpass, 24000.0, 0.7), band(Peaking, 500.0, 0.0), band(Peaking, -5.0, -1.0)],
+        protection: Protection { enabled: true, subsonic_hz: -3.0, ultrasonic_hz: 24000.0 },
+        ..Default::default()
+    };
+    near(db(&p, [1.0; 2])[0][3], 6.0, "a banda boa continua");
+    // As taxas de fones em modo de chamada também.
+    let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/camilladsp-x86_64-pc-windows-msvc.exe");
+    let extremes = Preset { filters: [10.0, 1000.0, 16000.0, 22000.0].map(|f| band(Peaking, f, 20.0)).to_vec(), protection: Protection { enabled: true, subsonic_hz: 200.0, ultrasonic_hz: 23000.0 }, ..Default::default() };
+    for samplerate in [8000, 16000, 32000, 44100, 96000, 192000] {
+        let f = std::env::temp_dir().join(format!("sintron-taxa-{samplerate}.json"));
+        std::fs::write(&f, to_camilla(&extremes, &Devices { samplerate, ..Default::default() }, true).to_string()).unwrap();
+        let out = std::process::Command::new(&bin).arg("-c").arg(&f).output().unwrap();
+        assert!(out.status.success(), "{samplerate} Hz: {}", String::from_utf8_lossy(&out.stdout));
+        std::fs::remove_file(f).unwrap();
     }
 }

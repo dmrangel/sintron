@@ -19,7 +19,7 @@ import HomePage from "./pages/HomePage.vue";
 import QueuePage from "./pages/QueuePage.vue";
 import SearchPage from "./pages/SearchPage.vue";
 import SettingsPage from "./pages/SettingsPage.vue";
-import { api, player, startListening, type Status } from "./player";
+import { api, player, startListening, waitingApp, type Status } from "./player";
 import { expanded, shown } from "./visualizer";
 
 const status = ref<Status | null>(null);
@@ -42,6 +42,7 @@ const APP_LINKS: typeof LINKS = [
 async function refresh() {
   status.value = await api.status();
   // Sem Premium não há biblioteca: o app abre no equalizador.
+  if (appMode.value) player.state ??= waitingApp();
   if (appMode.value && !APP_LINKS.some((l) => l.r.name === route.value.name)) nav.stack = [{ name: "eq" }];
 }
 async function leaveAppMode() {
@@ -59,6 +60,8 @@ function onKey(e: KeyboardEvent) {
   const typing = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|number)$/.test(el.type));
   if (e.ctrlKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    // Sem login ou sem Premium não há onde buscar.
+    if (!loggedIn.value || appMode.value) return;
     expanded.value = false;
     go({ name: "search" });
   } else if (e.altKey && e.key === "ArrowLeft") {
@@ -77,7 +80,9 @@ const onMouse = (e: MouseEvent) => e.button === 3 && back();
 
 let stopAdaptive = () => {};
 onMounted(async () => {
-  startListening();
+  startListening(() => {
+    notify("sua sessão no Spotify expirou; entre de novo", true);
+  });
   stopAdaptive = startAdaptive();
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("mouseup", onMouse);

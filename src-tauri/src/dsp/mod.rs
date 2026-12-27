@@ -60,7 +60,9 @@ pub struct Dsp {
     effects: fx::stage::Shared,
     staged: AtomicBool,
     shutting_down: AtomicBool,
-    pub last_error: Arc<Mutex<Option<String>>>,
+    pub last_error: Mutex<Option<String>>,
+    /// O Sintron não consegue ouvir o cabo. Quem apaga é a própria thread do som, quando volta.
+    capture_error: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,11 +105,8 @@ fn binary() -> Result<PathBuf, String> {
 
 impl Dsp {
     pub fn new() -> Self {
-        let settings = std::fs::read_to_string(settings_path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        Self { settings: Mutex::new(settings), output: Mutex::new(None), cable: Mutex::new(None), proc: Mutex::new(None), effects: Default::default(), staged: AtomicBool::new(false), shutting_down: AtomicBool::new(false), last_error: Default::default() }
+        let settings = config::read_json(&settings_path()).unwrap_or_default();
+        Self { settings: Mutex::new(settings), output: Mutex::new(None), cable: Mutex::new(None), proc: Mutex::new(None), effects: Default::default(), staged: AtomicBool::new(false), shutting_down: AtomicBool::new(false), last_error: Default::default(), capture_error: Default::default() }
     }
 
     fn camilla_config(&self) -> Value {
@@ -131,8 +130,12 @@ impl Dsp {
     }
 
     fn refresh_cable(&self) {
+        *self.cable.lock().unwrap() = self.cable_rate();
+    }
+
+    fn cable_rate(&self) -> Option<u32> {
         let name = self.settings.lock().unwrap().devices.capture_device.clone();
-        *self.cable.lock().unwrap() = output::rate_of(windows::Win32::Media::Audio::eCapture, &name);
+        output::rate_of(windows::Win32::Media::Audio::eCapture, &name)
     }
 
     /// Confere onde o som deve sair agora. Devolve true se mudou (fone que saiu ou voltou, outra padrão…).
@@ -155,9 +158,7 @@ impl Dsp {
     }
 
     fn save_settings(&self) -> Result<(), String> {
-        let s = self.settings.lock().unwrap().clone();
-        std::fs::create_dir_all(config::roaming_dir()).map_err(|e| e.to_string())?;
-        std::fs::write(settings_path(), serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        config::write_json(&settings_path(), || self.settings.lock().unwrap().clone())
     }
 
     fn write_config_file(&self) -> Result<(), String> {
@@ -168,7 +169,9 @@ impl Dsp {
 
     /// Passa os efeitos para a thread do som. Devolve true se ela precisa entrar no caminho agora.
     fn sync_effects(&self) -> bool {
-        let job = job(&self.settings.lock().unwrap());
+        // Com as configurações presas: o volume pode mudar agora, e o antigo não pode ficar por cima.
+        let s = self.settings.lock().unwrap();
+        let job = job(&s);
         let active = job.active();
         *self.effects.lock().unwrap() = job;
         active && !self.staged.swap(true, Ordering::SeqCst)
@@ -196,8 +199,9 @@ impl Dsp {
         let mut p = Managed::spawn(&mut cmd).map_err(|e| format!("não iniciei o CamillaDSP: {e}"))?;
         if let Some(input) = p.child.stdin.take() {
             let d = self.settings.lock().unwrap().devices.clone();
-            let error = self.last_error.clone();
-            fx::stage::run(input, self.effects.clone(), d.capture_device, d.capture_samplerate, move |e| *error.lock().unwrap() = Some(e));
+            let error = self.capture_error.clone();
+            *error.lock().unwrap() = None;
+            fx::stage::run(input, self.effects.clone(), d.capture_device, d.capture_samplerate, move |e| *error.lock().unwrap() = e);
         }
         *proc = Some(p);
         Ok(())
@@ -259,7 +263,7 @@ impl Dsp {
 
     pub fn status(&self) -> DspStatus {
         let running = self.proc.lock().unwrap().as_mut().is_some_and(|p| p.running());
-        let mut st = DspStatus { running, cable: self.has_cable(), state: None, capture_rms: None, playback_rms: None, clipped_samples: None, load: None, error: self.last_error.lock().unwrap().clone() };
+        let mut st = DspStatus { running, cable: self.has_cable(), state: None, capture_rms: None, playback_rms: None, clipped_samples: None, load: None, error: self.capture_error.lock().unwrap().clone().or(self.last_error.lock().unwrap().clone()) };
         if !running {
             return st;
         }
@@ -354,11 +358,26 @@ pub fn start(app: AppHandle) {
         let mut backoff = Duration::from_secs(2);
         let mut started_at = Instant::now();
         let (mut asked_at, mut silent) = (Instant::now(), 0);
+        // Cabo desativado ou desinstalado com tudo aberto: sem isto a tela dizia "DSP ativo" sem som.
+        let (mut cable_at, mut no_cable) = (Instant::now(), 0);
         loop {
             if dsp.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
-            let running = dsp.proc.lock().unwrap().as_mut().is_some_and(|p| p.running());
+            let mut running = dsp.proc.lock().unwrap().as_mut().is_some_and(|p| p.running());
+            if running && cable_at.elapsed() > Duration::from_secs(3) {
+                cable_at = Instant::now();
+                // Uma falha isolada do Windows não conta.
+                no_cable = if dsp.cable_rate().is_some() { 0 } else { no_cable + 1 };
+                if no_cable >= 2 {
+                    no_cable = 0;
+                    note(&app, "o VB-CABLE sumiu; parando o CamillaDSP");
+                    if let Some(p) = dsp.proc.lock().unwrap().take() {
+                        p.stop();
+                    }
+                    running = false;
+                }
+            }
             if !running {
                 dsp.refresh_cable();
                 if !dsp.has_cable() {

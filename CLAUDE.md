@@ -14,6 +14,8 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
   commit da correção: `npm test` (UI, em tests/), `cargo test` (src-tauri) ou, se depende de janela ou
   processo do Windows, spikes/fase0/sdk/player_window_test.py (com o Sintron fechado, também com --troca; --midia toca ~10 s de música).
   Antes de cada commit: `npm test`, `npm run typecheck` e `cargo test`.
+  TESTES.md lista cada parte, o que se confere e onde: arquivo ou teste novo entra lá (tests/lista.test.ts cobra). Preset mudou de
+  formato: `SINTRON_ATUALIZA=1 cargo test preset_igual` refaz tests/preset.json. Mexeu na Web API: `npm run test:externos`.
 - Nunca implementar download, cache offline ou gravação de faixas. A captura do VB-CABLE é só
   para o DSP; nada de áudio vai para disco.
 - Visualizador (vis.rs, visualizer.ts, light.ts em WebGL2): pedido do usuário em 23/12/2026, que antes não queria. A política do Spotify (III.6 e

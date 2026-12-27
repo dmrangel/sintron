@@ -16,10 +16,12 @@ const now = ref(Date.now());
 let timer = 0;
 onMounted(async () => {
   timer = window.setInterval(() => (now.value = Date.now()), 250);
-  await dsp.get();
+  await dsp.get().catch((e) => emit("error", String(e)));
   watchDsp();
 });
+let gone = false;
 onUnmounted(() => {
+  gone = true;
   clearInterval(timer);
   clearTimeout(dspTimer);
 });
@@ -28,6 +30,7 @@ onUnmounted(() => {
 let dspTimer = 0;
 async function watchDsp() {
   await dsp.status().catch(() => null);
+  if (gone) return;
   dspTimer = window.setTimeout(watchDsp, dspState.running ? 5000 : 1000);
 }
 const dspActive = computed(() => dspState.enabled && dspState.running);
@@ -63,6 +66,8 @@ async function sendVolume() {
     }
   }
 }
+/** Sem o cabo, o volume do aplicativo do Spotify não passa por aqui. */
+const noVolume = computed(() => !!st.value?.external && dspState.cable === false);
 const dragging = ref<number | null>(null);
 
 const song = computed(currentSong);
@@ -103,6 +108,10 @@ async function run(fn: () => Promise<unknown>) {
   }
 }
 
+/** Pelo teclado, o controle andaria 1 ms por vez. */
+function seekBy(ms: number) {
+  if (st.value?.track) run(() => api.seek(Math.min(Math.max(0, positionAt() + ms), st.value!.duration)));
+}
 function onSeekInput(e: Event) {
   dragging.value = Number((e.target as HTMLInputElement).value);
 }
@@ -159,6 +168,8 @@ function onSeekChange() {
           :value="dragging ?? position"
           class="flex-1 accent-[var(--app-accent)]"
           :disabled="!st?.track"
+          @keydown.left.prevent="seekBy(-5000)"
+          @keydown.right.prevent="seekBy(5000)"
           @input="onSeekInput"
           @change="onSeekChange"
         />
@@ -194,7 +205,9 @@ function onSeekChange() {
         aria-label="Volume"
         min="0"
         max="100"
-        class="flex-1 accent-[var(--app-accent)]"
+        class="flex-1 accent-[var(--app-accent)] disabled:opacity-40"
+        :disabled="noVolume"
+        :title="noVolume ? 'Sem o VB-CABLE, ajuste o volume no próprio Spotify' : undefined"
         @input="sendVolume"
       />
       <span class="w-8 text-right text-xs tabular-nums">{{ volume }}</span>

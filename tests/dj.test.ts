@@ -82,3 +82,55 @@ test("a página do player informa de qual lista vem a música", () => {
   new Function("lastState", "deviceId", "fetch", `${post}; post();`)({ paused: false, context: { uri: DJ_URI } }, "d", fetched);
   expect(JSON.parse(fetched.mock.calls[0][1].body).context).toBe(DJ_URI);
 });
+
+/** Roda a página do player inteira, com um Spotify de mentira. */
+function runPlayer() {
+  const on: Record<string, (x: unknown) => void> = {};
+  const states: Record<string, unknown>[] = [];
+  const sdk = { connect: vi.fn(async () => true), disconnect: vi.fn(), setVolume: vi.fn(async () => {}), getCurrentState: vi.fn(async (): Promise<unknown> => null), addListener: (n: string, f: (x: unknown) => void) => (on[n] = f) };
+  const win: Record<string, () => void> = {};
+  const fetched = async (url: string, init?: { body: string }) => {
+    if (url === "/state") states.push(JSON.parse(init!.body));
+    return url.startsWith("/volume") ? new Promise(() => {}) : { ok: true, text: async () => "1.0-1" };
+  };
+  const audio = class { destination = {}; createConstantSource = () => ({ connect: (g: unknown) => g, start() {} }); createGain = () => ({ gain: {}, connect() {} }); close = async () => {}; };
+  const script = html.split("<script>")[1].split("</script>")[0];
+  new Function("window", "Spotify", "fetch", "AudioContext", "document", script)(win, { Player: class { constructor() { return sdk; } } }, fetched, audio, { getElementById: () => ({}) });
+  win.onSpotifyWebPlaybackSDKReady();
+  return { on, states, sdk, last: () => states[states.length - 1] };
+}
+
+// 27/12/2026: depois de suspender o computador havia uma tentativa só, e a tela seguia "tocando".
+test("player sem conexão deixa de parecer tocando e insiste até voltar", async () => {
+  vi.useFakeTimers();
+  const { on, sdk, last } = runPlayer();
+  await vi.advanceTimersByTimeAsync(10);
+  on.ready({ device_id: "d" });
+  on.player_state_changed({ paused: false, position: 0, duration: 1000, repeat_mode: 0 });
+  expect(last()).toMatchObject({ ready: true, active: true, paused: false });
+  sdk.connect.mockResolvedValue(false);
+  on.not_ready({ device_id: "d" });
+  expect(last()).toMatchObject({ ready: false, active: false, paused: true });
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(sdk.connect.mock.calls.length).toBeGreaterThan(4);
+  on.ready({ device_id: "novo" });
+  const tries = sdk.connect.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(sdk.connect.mock.calls.length).toBe(tries);
+  vi.useRealTimers();
+});
+
+test("reprodução levada para outro aparelho aparece como parada; conta sem Premium não insiste", async () => {
+  vi.useFakeTimers();
+  const { on, sdk, last } = runPlayer();
+  on.ready({ device_id: "d" });
+  on.player_state_changed({ paused: false, position: 0, duration: 1000, repeat_mode: 0 });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(last()).toMatchObject({ ready: true, active: false });
+  on.account_error({ message: "premium" });
+  on.not_ready({ device_id: "d" });
+  const tries = sdk.connect.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sdk.connect.mock.calls.length).toBe(tries);
+  vi.useRealTimers();
+});

@@ -182,12 +182,14 @@ pub fn on_state(app: &AppHandle, v: &Value) {
             player::log_line(app, &format!("controles de mídia do Windows: {e}"));
         }
     }
+    *shown = now.clone();
+    // A bandeja espera a thread da janela, que pode estar aqui dentro querendo `shown`: solta antes.
+    drop(shown);
     if new_track {
         if let Some(t) = app.tray_by_id(TRAY) {
             let _ = t.set_tooltip(Some(tooltip(now.as_ref())));
         }
     }
-    *shown = now;
 }
 
 fn publish(m: &mut MediaControls, now: Option<&Now>, new_track: bool) -> Result<(), souvlaki::Error> {
@@ -386,6 +388,14 @@ pub async fn desktop_get(app: AppHandle) -> Settings {
 
 #[tauri::command]
 pub async fn desktop_set(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    let r = save(&app, settings);
+    // Mesmo sem salvar: quem gravava um atalho novo soltou todos.
+    register(&app);
+    r?;
+    Ok(desktop_get(app).await)
+}
+
+fn save(app: &AppHandle, settings: Settings) -> Result<(), String> {
     let auto = app.autolaunch();
     if auto.is_enabled().unwrap_or(false) != settings.autostart {
         let r = if settings.autostart { auto.enable() } else { auto.disable() };
@@ -398,8 +408,7 @@ pub async fn desktop_set(app: AppHandle, settings: Settings) -> Result<Settings,
         cfg.shortcuts = settings.shortcuts;
         config::save_config(&cfg)?;
     }
-    register(&app);
-    Ok(desktop_get(app).await)
+    Ok(())
 }
 
 /// Solta os atalhos enquanto o usuário grava um novo: senão o Windows os engoliria.

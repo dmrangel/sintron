@@ -62,13 +62,15 @@ function withCover(s: PlayerState): PlayerState {
   return { ...s, track: { ...s.track, image: cover.image } };
 }
 
-export function startListening() {
+export function startListening(onLogout = () => {}) {
   listen<PlayerState>("player-state", (e) => {
     player.state = withCover(e.payload);
   });
   listen<string>("player-log", (e) => {
     player.logs = [...player.logs.slice(-99), { at: Date.now(), text: e.payload }];
   });
+  // Sessão vencida: o backend já descartou o login.
+  listen("logged-out", onLogout);
   // Teclas de mídia, bandeja e atalhos globais agem no backend.
   listen<string>("notice", (e) => notify(e.payload, true));
   listen<number>("volume", (e) => (dspState.volume = e.payload));
@@ -95,6 +97,11 @@ export const api = {
   seek: (positionMs: number) => invoke<void>("seek", { positionMs: Math.round(positionMs) }),
   setVolume: (percent: number) => invoke<void>("set_volume", { percent: Math.round(percent) }),
 };
+
+/** Modo sem Premium antes da primeira notícia do aplicativo: a tela já precisa saber em que modo está. */
+export const waitingApp = (): PlayerState => ({
+  device_id: null, ready: false, active: false, paused: true, position: 0, duration: 0, shuffle: false, repeat: 0, ts: 0, track: null, external: true,
+});
 
 /** O DJ do Spotify é uma lista com este endereço, igual para todas as contas (testado em 26/12/2026). */
 export const DJ_URI = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";

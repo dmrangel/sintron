@@ -125,6 +125,15 @@ export interface Protection {
   ultrasonic_hz: number;
 }
 
+/** O número digitado, dentro do que o campo aceita; vazio volta ao anterior. O CamillaDSP recusa o preset inteiro por um valor fora. */
+export function typed(e: Event, before: number): number {
+  const el = e.target as HTMLInputElement;
+  const n = el.value.trim() === "" ? NaN : Number(el.value);
+  const v = Number.isFinite(n) ? Math.min(Number(el.max), Math.max(Number(el.min), n)) : before;
+  el.value = String(v);
+  return v;
+}
+
 /** O reforço do loudness neste volume, em dB [graves, agudos] (espelha extras.rs::loudness_bands). */
 export function loudnessNow(l: Loudness, volume: number): [number, number] {
   const part = volume <= 0 ? 0 : Math.min(1, Math.max(0, (40 * Math.log10(l.below_percent / volume)) / 20));
@@ -245,7 +254,9 @@ export const dsp = {
   parseAutoeq: (name: string, text: string) => invoke<Correction>("autoeq_parse", { name, text }),
   raceInfo: (params: Ambiophonics) => invoke<RaceInfo>("race_info", { params }),
   presetList: () => invoke<string[]>("preset_list"),
-  presetSave: (preset: Preset, name: string) => invoke<void>("preset_save", { preset, name }),
+  /** Devolve o nome que ficou no arquivo. */
+  presetSave: (preset: Preset, name: string) => invoke<string>("preset_save", { preset, name }),
+  presetFlat: () => invoke<Preset>("preset_flat"),
   presetLoad: (name: string) => invoke<Preset>("preset_load", { name }),
   presetDelete: (name: string) => invoke<void>("preset_delete", { name }),
   openVolumeMixer: () => invoke<void>("open_volume_mixer"),

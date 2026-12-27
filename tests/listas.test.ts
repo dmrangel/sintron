@@ -6,7 +6,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import CardGrid from "../src/components/CardGrid.vue";
-import { forget, matches, profile, type Item } from "../src/library";
+import { forget, likes, matches, profile, type Item } from "../src/library";
 import CollectionPage from "../src/pages/CollectionPage.vue";
 import QueuePage from "../src/pages/QueuePage.vue";
 import { player } from "../src/player";
@@ -200,4 +200,62 @@ test("faixa trocou durante o gesto que não mudou nada: a fila é relida ao solt
   window.dispatchEvent(new MouseEvent("pointerup"));
   await vi.advanceTimersByTimeAsync(3000);
   expect([sent("play_tracks").length, sent("lib_queue").length]).toEqual([0, 2]);
+});
+
+// 27/12/2026: tocar as curtidas mandava só as 50 já lidas, e uma do fim da página, só as 2 ou 3 seguintes.
+const likedPages = (cmd: string, a: { offset: number; uris: string[] }) => {
+  if (cmd === "lib_are_liked") return a.uris.map(() => false);
+  if (cmd !== "lib_liked") return;
+  const items = Array.from({ length: 50 }, (_, i) => track(1000 + a.offset + i));
+  return { items, total: 300, next: a.offset + 50 < 300 ? a.offset + 50 : null };
+};
+test("tocar as curtidas manda 100 músicas, não só as que estão na tela", async () => {
+  invoke.mockImplementation(async (cmd, a) => likedPages(cmd as string, a));
+  const w = mount(CollectionPage, { props: { route: { name: "liked" } } });
+  await flushPromises();
+  await w.get("[aria-label='Tocar Faixa 1047']").trigger("click");
+  await flushPromises();
+  const uris = sent("play_tracks")[0].uris;
+  expect([uris.length, uris[0]]).toEqual([100, uri(1047)]);
+  await w.findAll("button").find((b) => b.text() === "Tocar")!.trigger("click");
+  await flushPromises();
+  expect(sent("play_tracks")[1].uris.length).toBe(100);
+});
+
+test("descurtir na lista aberta não faz a página seguinte pular músicas", async () => {
+  invoke.mockImplementation(async (cmd, a) => likedPages(cmd as string, a));
+  const w = mount(CollectionPage, { props: { route: { name: "liked" } } });
+  await flushPromises();
+  for (const n of [1003, 1004]) likes.set(uri(n), false);
+  await w.get("[aria-label='Tocar Faixa 1049']").trigger("click");
+  await flushPromises();
+  // 2 saíram: a página seguinte começa em 48, e a outra em 98.
+  expect(sent("lib_liked").map((a) => a.offset).filter((o) => o)).toEqual([48, 98]);
+});
+
+test("clicar na música atual da fila só pausa, e numa da fila continua pela lista", async () => {
+  const w = mount(QueuePage);
+  await flushPromises();
+  await w.get("[aria-label='Tocar Faixa 1']").trigger("click");
+  await flushPromises();
+  expect(sent("play_tracks")).toEqual([]);
+  expect(sent("pause").length).toBe(1);
+  setSource(Array.from({ length: 30 }, (_, i) => uri(i + 1)));
+  await w.get("[aria-label='Tocar Faixa 3']").trigger("click");
+  await flushPromises();
+  expect(sent("play_tracks")[0].uris).toEqual(Array.from({ length: 28 }, (_, i) => uri(i + 3)));
+});
+
+test("dois cliques na capa tocam uma vez", async () => {
+  const w = mount(CollectionPage, { props: { route: { name: "playlist", item: playlist("eu") } } });
+  await flushPromises();
+  const cover = w.get("[aria-label='Tocar Faixa 1']");
+  await cover.trigger("click", { detail: 1 });
+  await cover.trigger("click", { detail: 2 });
+  await cover.trigger("dblclick");
+  await flushPromises();
+  expect(sent("play_context").length).toBe(1);
+  await w.get("li").trigger("dblclick");
+  await flushPromises();
+  expect(sent("play_context").length).toBe(2);
 });

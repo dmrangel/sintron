@@ -1,0 +1,61 @@
+{
+  "name": "Plano",
+  "preamp_db": 0.0,
+  "filters": [],
+  "eq_target": "stereo",
+  "correction": null,
+  "limiter": {
+    "enabled": true,
+    "clip_limit_db": -0.1
+  },
+  "crossfeed": {
+    "enabled": false,
+    "cutoff_hz": 700.0,
+    "level_db": 4.5
+  },
+  "ambiophonics": {
+    "enabled": false,
+    "delay_us": 70.0,
+    "attenuation_db": 3.0,
+    "low_hz": 250.0,
+    "high_hz": 5000.0
+  },
+  "channels": {
+    "balance": 0.0,
+    "mono": false,
+    "swap": false,
+    "invert_left": false,
+    "invert_right": false,
+    "delay_left_ms": 0.0,
+    "delay_right_ms": 0.0
+  },
+  "protection": {
+    "enabled": false,
+    "subsonic_hz": 20.0,
+    "ultrasonic_hz": 0.0
+  },
+  "loudness": {
+    "enabled": false,
+    "below_percent": 100.0,
+    "low_boost_db": 10.0,
+    "high_boost_db": 7.0
+  },
+  "effects": {
+    "space": "off",
+    "space_amount": 80.0,
+    "width": 100.0,
+    "bass_db": 0.0,
+    "treble_db": 0.0,
+    "clarity": 0.0,
+    "exciter": false,
+    "pultec": false,
+    "reverb": 0.0,
+    "saturation": "off",
+    "dac": "linear",
+    "air": false,
+    "dynamics": false,
+    "auto_gain": false,
+    "semitones": 0.0,
+    "a432": false
+  }
+}

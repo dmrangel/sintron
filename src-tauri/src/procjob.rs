@@ -115,3 +115,23 @@ fn job_for(child: &Child) -> Result<JobHandle, String> {
         Ok(handle)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Um CamillaDSP ou um Edge órfão seguraria a porta e o som na próxima abertura.
+    #[test]
+    fn filho_e_neto_fecham_junto() {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/c", "ping -n 30 127.0.0.1"]).stdout(std::process::Stdio::null());
+        let mut m = Managed::spawn(hide_console(&mut cmd)).unwrap();
+        let until = |ok: &mut dyn FnMut() -> bool| (0..50).any(|_| ok() || { std::thread::sleep(std::time::Duration::from_millis(100)); false });
+        assert!(until(&mut || m.pids().len() >= 2), "{:?}", m.pids());
+        assert!(m.running());
+        let pids = m.pids();
+        drop(m);
+        let alive = || crate::route::pids_of("ping.exe").into_iter().chain(crate::route::pids_of("cmd.exe")).any(|p| pids.contains(&p));
+        assert!(until(&mut || !alive()), "sobrou processo");
+    }
+}

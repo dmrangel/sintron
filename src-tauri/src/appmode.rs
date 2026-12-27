@@ -5,6 +5,7 @@
 use crate::{desktop, route, AppState};
 use base64::Engine;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -48,6 +49,12 @@ fn keep_cover(image: String) -> u64 {
 pub async fn app_cover(id: u64) -> Option<String> {
     let c = COVER.lock().unwrap();
     (c.0 == id).then(|| c.1.clone())
+}
+
+/// A tela perdeu o último estado (abriu depois dele ou trocou de modo): manda de novo.
+static AGAIN: AtomicBool = AtomicBool::new(true);
+pub fn tell_again() {
+    AGAIN.store(true, Ordering::SeqCst);
 }
 
 struct Seen {
@@ -103,6 +110,7 @@ pub fn start(app: AppHandle) {
         // Contador de leituras enquanto o modo está ligado; None = desligado.
         let mut ticks: Option<u32> = None;
         let mut problem = None;
+        let mut waits = 0u32;
         loop {
             if on(&app) {
                 // O Spotify pode abrir ou reabrir a qualquer momento: confere a saída dele a cada 2 s.
@@ -113,13 +121,16 @@ pub fn start(app: AppHandle) {
                 }
                 let mut v = read(&mut seen).unwrap_or_else(|_| state(None, true, 0, 0, 0, false));
                 v["route_error"] = json!(problem);
-                if v != seen.state {
+                if AGAIN.swap(false, Ordering::SeqCst) || v != seen.state {
                     desktop::on_state(&app, &v);
                     let _ = app.emit("player-state", v.clone());
                     seen.state = v;
                 }
             } else {
-                if ticks.take().is_some() {
+                // O Spotify pode estar fechado agora, e o Windows só deixa mudar programa aberto: tenta até conseguir.
+                let left = ticks.take().is_some();
+                waits = if left { 0 } else { waits + 1 };
+                if route::SPOTIFY.pending() && waits % 4 == 0 {
                     route::SPOTIFY.restore(&route::spotify_pids());
                 }
                 seen = fresh();

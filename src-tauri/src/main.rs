@@ -64,13 +64,19 @@ fn main() {
             }
             let handle = app.handle().clone();
             logbook::start(handle.clone());
-            player::start_server(handle.clone())?;
+            player::start_server(handle.clone());
             dsp::start(handle.clone());
             player::supervise(handle.clone());
             appmode::start(handle.clone());
             desktop::start(&handle)?;
             use tauri::Manager;
             let st = handle.state::<AppState>();
+            let app2 = handle.clone();
+            st.spotify.on_expired(move || {
+                // Noutra thread: quem descobriu pode ser a própria página do player, esperando a resposta.
+                let app = app2.clone();
+                std::thread::spawn(move || commands::session_expired(&app));
+            });
             if st.client_id().is_some() && st.spotify.logged_in() && !appmode::on(&handle) {
                 if let Err(e) = player::ensure_edge(&handle) {
                     player::log_line(&handle, &format!("Edge: {e}"));
@@ -141,6 +147,7 @@ fn main() {
             dsp_commands::race_info,
             dsp_commands::preset_list,
             dsp_commands::preset_save,
+            dsp_commands::preset_flat,
             dsp_commands::preset_load,
             dsp_commands::preset_delete,
             dsp_commands::open_volume_mixer,
@@ -155,6 +162,7 @@ fn main() {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 logbook::write("app", "Sintron fechado");
+                route::close();
                 if appmode::on(app) {
                     route::SPOTIFY.restore(&route::spotify_pids());
                 }

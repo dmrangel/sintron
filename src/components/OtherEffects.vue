@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { dspState, loudnessNow, type Preset } from "../dsp";
+import { dspState, loudnessNow, typed, type Preset } from "../dsp";
 
 const props = defineProps<{ preset: Preset }>();
 const emit = defineEmits<{ apply: [] }>();
@@ -66,12 +66,12 @@ function balanceLabel(b: number) {
     <div class="flex gap-6">
       <label class="flex items-center gap-2">
         Esquerda
-        <input v-model.number="preset.channels.delay_left_ms" type="number" min="0" max="50" step="0.05" class="w-20 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="apply" />
+        <input :value="preset.channels.delay_left_ms" type="number" min="0" max="50" step="0.05" class="w-20 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="preset.channels.delay_left_ms = typed($event, preset.channels.delay_left_ms); apply()" />
         ms
       </label>
       <label class="flex items-center gap-2">
         Direita
-        <input v-model.number="preset.channels.delay_right_ms" type="number" min="0" max="50" step="0.05" class="w-20 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="apply" />
+        <input :value="preset.channels.delay_right_ms" type="number" min="0" max="50" step="0.05" class="w-20 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="preset.channels.delay_right_ms = typed($event, preset.channels.delay_right_ms); apply()" />
         ms
       </label>
     </div>
@@ -87,12 +87,12 @@ function balanceLabel(b: number) {
     <div v-if="preset.protection.enabled" class="flex gap-6">
       <label class="flex items-center gap-2">
         Subsônico
-        <input v-model.number="preset.protection.subsonic_hz" type="number" min="0" max="200" step="1" class="w-20 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="apply" />
+        <input :value="preset.protection.subsonic_hz" type="number" min="0" max="200" step="1" class="w-20 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="preset.protection.subsonic_hz = typed($event, preset.protection.subsonic_hz); apply()" />
         Hz
       </label>
       <label class="flex items-center gap-2">
         Ultrassônico
-        <input v-model.number="preset.protection.ultrasonic_hz" type="number" min="0" max="23000" step="100" class="w-24 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="apply" />
+        <input :value="preset.protection.ultrasonic_hz" type="number" min="0" max="23000" step="100" class="w-24 rounded-app-sm border border-app-border bg-app-panel px-2 py-1 text-right text-app-text-strong" @change="preset.protection.ultrasonic_hz = typed($event, preset.protection.ultrasonic_hz); apply()" />
         Hz
       </label>
     </div>

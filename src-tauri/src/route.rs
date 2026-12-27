@@ -6,6 +6,7 @@
 
 use crate::dsp::output;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use windows::core::{IInspectable, Interface, GUID, HRESULT, HSTRING};
 use windows::Win32::Media::Audio::{eConsole, eMultimedia, eRender};
@@ -24,9 +25,24 @@ pub struct Route {
     name: &'static str,
     /// O que ele usava antes ("" = padrão do Windows). None = não mudamos nada.
     before: Mutex<Option<HSTRING>>,
+    /// Marca em disco de que a escolha do Windows ainda aponta para o cabo: com o programa fechado ela não pode ser
+    /// desfeita, e na próxima vez ele abriria mudo (27/12/2026).
+    owed: &'static str,
 }
-pub static SPOTIFY: Route = Route { name: "Spotify", before: Mutex::new(None) };
-pub static EDGE: Route = Route { name: "Edge", before: Mutex::new(None) };
+pub static SPOTIFY: Route = Route { name: "Spotify", before: Mutex::new(None), owed: "rota-spotify.json" };
+pub static EDGE: Route = Route { name: "Edge", before: Mutex::new(None), owed: "rota-edge.json" };
+
+/// Uma mudança por vez, e nenhuma ida ao cabo depois de `close`.
+static ONE: Mutex<()> = Mutex::new(());
+static CLOSING: AtomicBool = AtomicBool::new(false);
+/// O app está fechando: a partir daqui só se devolve.
+pub fn close() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    CLOSING.store(true, Ordering::SeqCst);
+}
+pub fn closing() -> bool {
+    CLOSING.load(Ordering::SeqCst)
+}
 
 struct Policy(IInspectable);
 
@@ -79,6 +95,10 @@ fn cable() -> Result<HSTRING, String> {
 }
 
 pub fn spotify_pids() -> Vec<u32> {
+    pids_of("spotify.exe")
+}
+
+pub fn pids_of(exe: &str) -> Vec<u32> {
     let mut pids = vec![];
     unsafe {
         let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return pids };
@@ -86,7 +106,7 @@ pub fn spotify_pids() -> Vec<u32> {
         let mut more = Process32FirstW(all, &mut p).is_ok();
         while more {
             let len = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
-            if String::from_utf16_lossy(&p.szExeFile[..len]).eq_ignore_ascii_case("spotify.exe") {
+            if String::from_utf16_lossy(&p.szExeFile[..len]).eq_ignore_ascii_case(exe) {
                 pids.push(p.th32ProcessID);
             }
             more = Process32NextW(all, &mut p).is_ok();
@@ -110,27 +130,51 @@ fn move_to(policy: &Policy, pids: &[u32], device: &HSTRING) -> Result<Option<HST
 }
 
 impl Route {
+    fn note(&self) -> std::path::PathBuf {
+        crate::config::local_dir().join(self.owed)
+    }
+
+    /// Falta devolver a saída dele?
+    pub fn pending(&self) -> bool {
+        self.note().exists()
+    }
+
     /// Garante o programa no cabo. Barato: pode ser chamado de tempos em tempos.
     /// Ok(false) = ele ainda não abriu o áudio, e o Windows não o conhece.
     pub fn to_cable(&self, pids: &[u32]) -> Result<bool, String> {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if closing() {
+            return Ok(false);
+        }
         let cable = cable()?;
         let fail = |e: String| format!("O Windows não deixou mudar a saída do {}: {e}", self.name);
         let policy = Policy::open().map_err(|e| fail(e.message()))?;
         if let Some(old) = move_to(&policy, pids, &cable).map_err(fail)? {
             self.before.lock().unwrap().get_or_insert(old);
         }
-        Ok(pids.iter().any(|p| policy.get(*p).is_ok_and(|now| now == cable)))
+        let there = pids.iter().any(|p| policy.get(*p).is_ok_and(|now| now == cable));
+        if there && !self.pending() {
+            let before = self.before.lock().unwrap().clone().unwrap_or_default().to_string();
+            let _ = crate::config::write_json(&self.note(), || before);
+        }
+        Ok(there)
     }
 
     /// Devolve a saída de antes: sem o Sintron, o cabo é mudo.
     pub fn restore(&self, pids: &[u32]) {
-        let before = self.before.lock().unwrap().take().unwrap_or_default();
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = || crate::config::read_json::<String>(&self.note()).map(HSTRING::from);
+        let before = self.before.lock().unwrap().clone().or_else(saved).unwrap_or_default();
         let (Ok(policy), Ok(cable)) = (Policy::open(), cable()) else { return };
         for pid in pids {
             // Se o usuário já escolheu outra saída, fica a dele.
             if policy.get(*pid).is_ok_and(|now| now == cable) {
                 let _ = policy.set(*pid, &before);
             }
+        }
+        if pids.iter().any(|p| policy.get(*p).is_ok_and(|now| now != cable)) {
+            self.before.lock().unwrap().take();
+            let _ = std::fs::remove_file(self.note());
         }
     }
 }
@@ -182,9 +226,15 @@ mod tests {
         assert!(playing_on_cable(me[0]), "o som não foi para o cabo");
 
         // Fechar o Sintron devolve a saída, mesmo se a escolha tiver sobrado de outra vez (ele travou, ou foi feita à mão).
-        let route = Route { name: "teste", before: Mutex::new(None) };
+        let route = Route { name: "teste", before: Mutex::new(None), owed: "sintron-rota-teste.json" };
         assert_eq!(route.to_cable(&me), Ok(true));
-        route.restore(&me);
+        assert!(route.pending());
+        // 27/12/2026: com o programa já fechado não dá para devolver. O Sintron lembra, e devolve da próxima vez.
+        route.restore(&[]);
+        assert!(route.pending(), "esqueceu de devolver");
+        let next_time = Route { name: "teste", before: Mutex::new(None), owed: route.owed };
+        next_time.restore(&me);
+        assert!(!next_time.pending());
         assert_eq!(policy.get(me[0]).unwrap(), HSTRING::new(), "o programa ficaria mudo sem o Sintron");
 
         policy.set(me[0], &HSTRING::new()).unwrap();

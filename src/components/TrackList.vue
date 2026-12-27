@@ -15,6 +15,10 @@ const props = defineProps<{
   allLiked?: boolean;
   /** Lista completa, quando `items` está filtrada: tocar segue por ela. */
   all?: Item[];
+  /** Carrega mais da lista de origem antes de tocar: o Spotify só toca o que foi mandado. */
+  fill?: (from: Item) => Promise<void>;
+  /** A lista cuida do próprio toque (fila). */
+  playItem?: (i: number) => Promise<unknown>;
   /** Mostra a alça de arrastar. */
   movable?: boolean;
 }>();
@@ -33,16 +37,23 @@ watch(
   { immediate: true },
 );
 
-function play(i: number) {
+// Dois cliques na capa são um pedido só: cada um recomeçaria a música.
+let starting = false;
+async function play(i: number) {
   const t = props.items[i];
-  if (!t.playable) return;
-  const all = props.all ?? props.items;
-  const rest = all.slice(Math.max(0, all.indexOf(t))).filter((x) => x.playable).map((x) => x.uri);
-  attempt(async () => {
+  if (!t.playable || starting) return;
+  starting = true;
+  await attempt(async () => {
+    if (props.playItem) return props.playItem(i);
+    await props.fill?.(t);
+    await nextTick();
+    const all = props.all ?? props.items;
+    const rest = all.slice(Math.max(0, all.indexOf(t))).filter((x) => x.playable).map((x) => x.uri);
     await (props.context ? lib.playContext(props.context, t.uri) : lib.playTracks(rest.slice(0, 100)));
     const songs = all.filter((x) => x.playable);
     setSource(songs.map((x) => x.uri), songs, props.allLiked ? LIKED_ORIGIN : undefined);
   });
+  starting = false;
 }
 // Chave estável (a mesma música pode repetir): ao mover, a linha muda de lugar em vez de ser recriada.
 const keys = computed(() => {
@@ -143,7 +154,8 @@ function isCurrent(t: Item) {
         class="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-app-sm bg-app-card-raised"
         :disabled="!t.playable"
         :aria-label="`Tocar ${t.name}`"
-        @click="play(i)"
+        @click="$event.detail < 2 && play(i)"
+        @dblclick.stop
       >
         <img v-if="t.image" :src="t.image" loading="lazy" class="h-full w-full object-cover" alt="" />
         <span class="absolute inset-0 flex items-center justify-center bg-app-card-raised text-app-text-strong opacity-0 group-hover:opacity-90 group-focus-within:opacity-90">
