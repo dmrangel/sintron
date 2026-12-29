@@ -39,6 +39,7 @@ Trabalhar uma fase por vez, respeitando os critérios de aceite.
 - Efeitos que o CamillaDSP não faz (saturação, ambiência, tom, auto-gain…) ficam em src-tauri/src/dsp/fx/: o Sintron captura o
   cabo, processa e escreve na entrada padrão do CamillaDSP. Só entra no caminho quando algum é ligado. Mesma lista de efeitos do
   Vértice (github.com/skoolag3/VerticePlayerPC): o autor autorizou usar tudo (dito pelo usuário em 27/12/2026).
+- Valor que um efeito guarda de uma amostra para a outra passa por `settle` (fx/blocks.rs): sem isso, em silêncio ele gasta um núcleo inteiro.
 - Tudo que pode passar de 0 dBFS (reforço, pré-amplificação, qualquer filtro) tem de contar em Job::active e no Meter (fx/limit.rs):
   o Limiter do CamillaDSP corta a onda. fx/tests.rs mede cada curva e efeito com música alta.
 - Modo sem Premium (appmode.rs): o aplicativo oficial do Spotify toca e o Sintron só equaliza e controla pelo Windows.

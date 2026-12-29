@@ -481,3 +481,37 @@ fn da_para_ouvir() {
         assert!(high < 9.0, "{name}: agudos demais");
     }
 }
+
+/// 29/12/2026: com a música pausada o Sintron gastava um núcleo inteiro (31% do processador no computador de um usuário).
+/// O som que some nos filtros virava números minúsculos, dezenas de vezes mais lentos de calcular.
+#[test]
+fn silencio_nao_gasta_mais_que_musica() {
+    let race = Ambiophonics { enabled: true, ..Default::default() };
+    let eq = vec![Band { kind: FilterType::Peaking, freq: 60.0, gain_db: 6.0, q: 1.0, enabled: true }; 5];
+    // Os filtros rodam mesmo com o efeito desligado; estes três passam por todas as peças.
+    let full = Effects { space: Space::Holographic, space_amount: 100.0, reverb: 60.0, air: true, dynamics: true, auto_gain: true, semitones: -3.0, saturation: Saturation::Tape, dac: Dac::Nos, ..Default::default() };
+    let jobs = [
+        ("neutro", stage::Job::default()),
+        ("race e equalizador", stage::Job { race, after: limit::After { eq, ..Default::default() }, ..Default::default() }),
+        ("tudo ligado", stage::Job { fx: full, ..Default::default() }),
+    ];
+    for (name, job) in jobs {
+        let (mut c, mut m, mut l) = (Chain::new(FS), limit::Meter::new(FS), limit::Limit::new(FS));
+        m.set(&job.after);
+        let mut secs = |x: &[[f64; 2]]| {
+            let t = std::time::Instant::now();
+            for s in x {
+                let y = c.run(*s, &job.fx, &job.race);
+                let peak = m.peak(y);
+                std::hint::black_box(l.run(y, peak));
+            }
+            t.elapsed().as_secs_f64()
+        };
+        // O melhor de três trechos: outro programa ocupando o computador não conta.
+        let best = |secs: &mut dyn FnMut(&[[f64; 2]]) -> f64, x: &[[f64; 2]]| (0..3).map(|_| secs(x)).fold(f64::MAX, f64::min);
+        let playing = best(&mut secs, &music(1.0));
+        secs(&vec![[0.0; 2]; 25 * FS as usize]);
+        let paused = best(&mut secs, &vec![[0.0; 2]; FS as usize]);
+        assert!(paused < 4.0 * playing, "{name}: {:.0}x mais lento em silêncio", paused / playing);
+    }
+}

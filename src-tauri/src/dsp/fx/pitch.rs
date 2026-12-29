@@ -67,7 +67,7 @@ impl Pitch {
         self.written += 1;
         if self.written % BLOCK == 0 {
             self.attack[(self.written / BLOCK - 1) % BLOCKS] = self.energy > 4.0 * self.usual + 1e-7;
-            self.usual += (self.energy - self.usual) * 0.2;
+            self.usual = super::blocks::settle(self.usual + (self.energy - self.usual) * 0.2);
             self.energy = 0.0;
         }
     }

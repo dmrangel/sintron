@@ -25,8 +25,21 @@ fn is_spotify(id: &str) -> bool {
     id == "spotify.exe" || id.starts_with("spotifyab.spotifymusic") || id == "spotify"
 }
 
+/// Quem conhece os programas que tocam. Um só para o app inteiro: cada pedido novo deixa ~3 KB para trás no Windows,
+/// e a cada meio segundo a memória só crescia (medido em 29/12/2026).
+static SESSIONS: Mutex<Option<Sessions>> = Mutex::new(None);
+
+fn sessions() -> windows::core::Result<Sessions> {
+    let mut kept = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.is_none() {
+        *kept = Some(Sessions::RequestAsync()?.join()?);
+    }
+    Ok(kept.clone().unwrap())
+}
+
 fn session() -> windows::core::Result<Option<Session>> {
-    let all = Sessions::RequestAsync()?.join()?.GetSessions()?;
+    // Se o serviço do Windows reiniciou, o guardado não vale mais: na próxima leitura pede outro.
+    let all = sessions()?.GetSessions().inspect_err(|_| *SESSIONS.lock().unwrap_or_else(|e| e.into_inner()) = None)?;
     Ok((0..all.Size()?).filter_map(|i| all.GetAt(i).ok()).find(|s| s.SourceAppUserModelId().is_ok_and(|id| is_spotify(&id.to_string()))))
 }
 
@@ -201,5 +214,95 @@ mod tests {
         seen.age = 1;
         read(&mut seen).unwrap();
         eprintln!("{v}\ncapa: {:?} letras", seen.cover.map(|_| COVER.lock().unwrap().1.len()));
+    }
+
+    fn memory_kb() -> usize {
+        use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+        unsafe {
+            let mut m: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, std::mem::size_of_val(&m) as u32);
+            m.PrivateUsage / 1024
+        }
+    }
+
+    /// 29/12/2026: 3 KB por leitura, 20 MB por hora. Sozinho, porque mede a memória do processo inteiro:
+    /// cargo test leituras_nao_acumulam -- --ignored
+    #[test]
+    #[ignore]
+    fn leituras_nao_acumulam_memoria() {
+        let go = |n| (0..n).for_each(|_| drop(session()));
+        go(200);
+        let before = memory_kb();
+        go(2000);
+        let grew = memory_kb().saturating_sub(before);
+        assert!(grew < 1000, "cresceu {grew} KB em 2000 leituras");
+    }
+
+    /// Um programa que "toca" para o Windows, sem som.
+    fn fake_player() -> (souvlaki::MediaControls, *mut std::ffi::c_void) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let none = std::ptr::null_mut();
+        let hwnd = unsafe { CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPED, 0, 0, 1, 1, none, none, none, std::ptr::null()) };
+        assert!(!hwnd.is_null());
+        let mut m = souvlaki::MediaControls::new(souvlaki::PlatformConfig { dbus_name: "teste", display_name: "teste", hwnd: Some(hwnd as *mut _) }).unwrap();
+        m.attach(|_| {}).unwrap();
+        (m, hwnd)
+    }
+
+    fn cpu_secs() -> f64 {
+        use windows_sys::Win32::System::Threading::*;
+        unsafe {
+            let mut t: [windows_sys::Win32::Foundation::FILETIME; 4] = std::mem::zeroed();
+            let [a, b, c, d] = &mut t;
+            GetProcessTimes(GetCurrentProcess(), a, b, c, d);
+            t[2..].iter().map(|f| (((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64) as f64 / 1e7).sum()
+        }
+    }
+
+    /// 29/12/2026: o travamento depois de 2 horas (85 mil recursos abertos, 760 MB, 31% do processador). Cada leitura
+    /// deixava um gerenciador vivo, e todos reagiam a cada mudança da música: 1000 leituras já ocupavam 4 núcleos.
+    /// cargo test leituras_antigas -- --ignored
+    #[test]
+    #[ignore]
+    fn leituras_antigas_nao_reagem_a_musica() {
+        let (mut m, _) = fake_player();
+        (0..1000).for_each(|_| drop(session()));
+        let (cpu, t) = (cpu_secs(), std::time::Instant::now());
+        for i in 0..20 {
+            m.set_metadata(souvlaki::MediaMetadata { title: Some(&format!("teste {i}")), ..Default::default() }).unwrap();
+            m.set_playback(souvlaki::MediaPlayback::Playing { progress: Some(souvlaki::MediaPosition(Duration::from_secs(i))) }).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let used = (cpu_secs() - cpu) / t.elapsed().as_secs_f64();
+        assert!(used < 0.5, "{:.0}% de um núcleo", used * 100.0);
+    }
+
+    /// O Spotify aberto depois do Sintron tem de aparecer, e sumir ao fechar. Aqui quem "toca" é o próprio teste, sem som.
+    /// cargo test programa_aberto_depois -- --ignored
+    #[test]
+    #[ignore]
+    fn programa_aberto_depois_aparece() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let count = || sessions().unwrap().GetSessions().unwrap().Size().unwrap();
+        let before = count();
+        let until = |n: u32| (0..50).any(|_| count() == n || {
+            unsafe {
+                let mut m = std::mem::zeroed();
+                while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&m);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            false
+        });
+        let (mut m, hwnd) = fake_player();
+        m.set_metadata(souvlaki::MediaMetadata { title: Some("teste"), ..Default::default() }).unwrap();
+        m.set_playback(souvlaki::MediaPlayback::Playing { progress: None }).unwrap();
+        assert!(until(before + 1), "o programa novo não apareceu");
+        m.detach().unwrap();
+        drop(m);
+        unsafe { DestroyWindow(hwnd) };
+        assert!(until(before), "o programa fechado não sumiu");
     }
 }

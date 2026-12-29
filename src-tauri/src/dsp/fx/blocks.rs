@@ -6,6 +6,12 @@ pub fn db(v: f64) -> f64 {
     10f64.powf(v / 20.0)
 }
 
+/// Zera o que já sumiu (−600 dB). Todo valor guardado de uma amostra para a outra passa por aqui: no silêncio ele cairia
+/// até os números "subnormais", que o processador calcula dezenas de vezes mais devagar, e ficaria preso neles.
+pub fn settle(v: f64) -> f64 {
+    if v.abs() < 1e-30 { 0.0 } else { v }
+}
+
 /// Passa-baixa de 1 polo (6 dB/oitava).
 #[derive(Clone, Default)]
 pub struct Lp {
@@ -22,7 +28,7 @@ impl Lp {
         Self { a: 1.0 - (-1.0 / (secs * fs)).exp(), y: 0.0 }
     }
     pub fn run(&mut self, x: f64) -> f64 {
-        self.y += self.a * (x - self.y);
+        self.y = settle(self.y + self.a * (x - self.y));
         self.y
     }
     pub fn set(&mut self, y: f64) {
@@ -44,7 +50,7 @@ impl Env {
         Self { up: a(attack), down: a(release), y: 0.0 }
     }
     pub fn run(&mut self, x: f64) -> f64 {
-        self.y += if x > self.y { self.up } else { self.down } * (x - self.y);
+        self.y = settle(self.y + if x > self.y { self.up } else { self.down } * (x - self.y));
         self.y
     }
 }
@@ -106,8 +112,8 @@ impl Bq {
 
     pub fn run(&mut self, x: f64) -> f64 {
         let y = self.b[0] * x + self.z[0];
-        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
-        self.z[1] = self.b[2] * x - self.a[1] * y;
+        self.z[0] = settle(self.b[1] * x - self.a[0] * y + self.z[1]);
+        self.z[1] = settle(self.b[2] * x - self.a[1] * y);
         y
     }
 }
@@ -128,7 +134,7 @@ impl Delay {
         self.buf[self.pos]
     }
     pub fn push(&mut self, x: f64) {
-        self.buf[self.pos] = x;
+        self.buf[self.pos] = settle(x);
         self.pos = (self.pos + 1) % self.buf.len();
     }
     pub fn run(&mut self, x: f64) -> f64 {
